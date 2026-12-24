@@ -88,11 +88,17 @@ test('peekResponses reads a file once, sees any change on the next look, and nev
   assert.equal(responses.peekResponses('proj', 'doc').comments.length, 2);
 });
 
-test('one ps answers for many pids, a dead pid is dropped at once, fresh skips what was remembered', async () => {
+test('one ps answers for many pids, a dead pid is dropped at once, fresh skips what was remembered', async (t) => {
   if (process.platform === 'win32') return;
+  // This is about what ps answers, not how long a page waits for it (test/process-identity.mjs): on a busy computer ps can
+  // take longer than that, and the answer would be "unknown".
+  const wait = proc.probes.wait;
+  t.after(() => (proc.probes.wait = wait));
+  proc.probes.wait = 30_000;
   const a = proc.processIdentity(process.pid);
   assert.equal(a.pid, process.pid);
-  assert.equal(a.command, path.basename(process.execPath));
+  // the name ps gives: newer versions of Node call their main thread "node-MainThread" on Linux
+  assert.equal(a.command, path.basename(execFileSync('ps', ['-p', String(process.pid), '-o', 'comm=']).toString().trim()));
   assert.match(a.started, /\d{4}$/);
   const child = (await import('node:child_process')).spawn('sleep', ['30'], { stdio: 'ignore' });
   try {

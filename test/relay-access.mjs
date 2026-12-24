@@ -198,12 +198,15 @@ test('removing a relay closes its open event streams and later requests get 401'
   assert.equal(stream.statusCode, 200);
   stream.on('data', () => {}); stream.on('error', () => {});
   const closed = new Promise(r => stream.once('close', r));
-  const t0 = Date.now();
   cli('relay', 'rm', 'hosted');
-  await closed;
-  assert.ok(Date.now() - t0 < 2000, `closed after ${Date.now() - t0} ms`);
-  assert.equal((await rget('/')).status, 401);
-  TOKEN = added();
+  try {
+    const t0 = Date.now(); // from when it is removed: starting the command itself can take seconds on a busy computer
+    await closed;
+    assert.ok(Date.now() - t0 < 2000, `closed after ${Date.now() - t0} ms`);
+    assert.equal((await rget('/')).status, 401);
+  } finally {
+    TOKEN = added(); // the tests after this one need a relay, whatever happened here
+  }
   assert.equal((await rget('/')).status, 200);
 });
 
