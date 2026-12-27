@@ -69,7 +69,7 @@ jobs:
     # The UI suites take about 12 minutes since the Antigravity tests were added
     timeout-minutes: 20
     # Playwright 1.60 supports Ubuntu 24.04, not the ubuntu-latest 26.04 image.
-    runs-on: ubuntu-24.04
+    runs-on: depot-ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -100,7 +100,7 @@ jobs:
     timeout-minutes: 5
     needs: [unix, windows, browser]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04
     permissions:
       contents: write
     steps:
