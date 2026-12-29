@@ -4675,9 +4675,22 @@ class Round2UI(fx.RedesignBase):
         p = self.page(1180, 900); p.goto(self.base + '/')
         row = p.locator('.fp-board-row').filter(has_text=title).first
         ver = row.locator('.fp-col-ver'); expect(ver).to_be_visible()
-        row.hover(); expect(ver).to_be_hidden(); expect(row.locator('.fp-row-acts')).to_have_css('opacity', '1')
-        text = row.locator('.fp-board-name').evaluate('e => { const r = document.createRange(); r.selectNodeContents(e); return Math.min(r.getBoundingClientRect().right, e.getBoundingClientRect().right); }')
-        self.assertLessEqual(text, row.locator('.fp-row-acts').bounding_box()['x'] + .5)
+        # measure both edges in one evaluate: the list refreshes live and can
+        # replace the row node between two separate geometry reads, which made
+        # bounding_box() return None on a detached node (CI, 2026-12-27)
+        edges = None
+        for _ in range(5):
+            row.hover(); expect(ver).to_be_hidden(); expect(row.locator('.fp-row-acts')).to_have_css('opacity', '1')
+            edges = row.evaluate('''e => { const name = e.querySelector('.fp-board-name'), acts = e.querySelector('.fp-row-acts');
+                if (!name || !acts || !e.isConnected) return null;
+                const r = document.createRange(); r.selectNodeContents(name);
+                const text = Math.min(r.getBoundingClientRect().right, name.getBoundingClientRect().right);
+                const box = acts.getBoundingClientRect();
+                return box.width ? { text, acts: box.x } : null; }''')
+            if edges: break
+            p.mouse.move(2, 2); expect(ver).to_be_visible()
+        self.assertIsNotNone(edges, 'hovered row actions never became measurable')
+        self.assertLessEqual(edges['text'], edges['acts'] + .5)
         p.mouse.move(2, 2); expect(ver).to_be_visible()
 
     def test_links_inside_a_line_of_text_have_a_40px_target_on_a_phone(self):
