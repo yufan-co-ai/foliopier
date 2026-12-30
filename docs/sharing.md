@@ -28,3 +28,9 @@ Extend a share, reset its code, change selected files or stop it from the share 
 Keep the host online with FolioPier AI and Tailscale running. There is no cloud copy to serve visitors while the host sleeps or loses connectivity. The device domain appears in public certificate records; certificate issuance does not publish the document body.
 
 See the [official Tailscale Funnel guide](https://tailscale.com/docs/features/tailscale-funnel).
+
+## Share an installer
+
+Open a published ZIP, DMG, PKG, EXE, MSI or APK and choose **Share**. Use **Add another platform** to select other builds from the same project. Check the public title, platform labels and versions before creating the link and code. Each link allows up to 8 files of up to 1 GB each. The local publishing CLI still requires `--force` for uploads over 800 MB.
+
+These links pin the selected builds. Make a new link to distribute a replacement. Check archive contents first because visitors receive the whole file. Each download shows its size and SHA-256 checksum. The browser handles progress and can resume transfers while access remains valid. **Manage shares** counts download starts per file, excluding resumed ranges. This count does not confirm installation.

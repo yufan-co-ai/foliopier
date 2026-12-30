@@ -229,3 +229,11 @@ html:has(> body.public-share) { scroll-padding-top: var(--fp-s-5); }
   .public-share { display: block; background: none; }
   .share-main { display: block; padding: 0; }
 }
+
+/* A fixed set of builds shares one access code and one feedback thread. */
+.share-build { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: var(--fp-s-2) var(--fp-s-4); border-top: 1px solid var(--fp-line); padding: var(--fp-s-4) 0; overflow-wrap: anywhere; }
+.share-build h2 { margin: 0; font: 600 var(--fp-t-17)/1.4 var(--fp-font-ui); }
+.share-build p, .share-build details { margin: 0; color: var(--fp-ink-3); font: 400 var(--fp-t-13)/1.5 var(--fp-font-ui); }
+.share-build details { grid-column: 1 / -1; }
+.share-build summary { cursor: pointer; width: fit-content; }
+.share-build .btn { text-decoration: none; }

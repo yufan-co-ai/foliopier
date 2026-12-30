@@ -27,7 +27,7 @@ import { HttpsAccess } from './lib/https-access.mjs';
 import { shareDefaults, createShare, publishPackage, maintainPackageCopies, listShares, getShare, currentShare, ownerShare, updateShare, resetShareCode, revokeShare, ownerShareComments, resolveShareComment } from './lib/shares.mjs';
 import { shareNetworkStatus, configureSharing, shareLocalPort } from './lib/share-network.mjs';
 import { createShareHandler } from './lib/share-server.mjs';
-import { buildShareSnapshot, shareResourcePath, openShareMedia, safeAssetBytes, SHARE_ASSET_TYPE } from './lib/share-resources.mjs';
+import { installerChoices, installerSnapshot, buildShareSnapshot, shareResourcePath, openShareMedia, safeAssetBytes, SHARE_ASSET_TYPE } from './lib/share-resources.mjs';
 import { shareReaderPage, packageReaderEntry, packageReaderPage } from './lib/share-public-views.mjs';
 import { findPdfBrowser } from './lib/share-pdf.mjs';
 import { externalFeedbackItems, resolveExternalFeedback } from './lib/share-feedback.mjs';
@@ -952,10 +952,11 @@ async function handlePost(req, res) {
         const status = await configureSharing(body.action, { ensureListener: syncPublicSharing });
         return json(200, status);
       }
+      if (url.pathname === '/api/shares/installers') return json(200, { choices: await installerChoices(body.project) });
       if (url.pathname === '/api/shares/preview') {
         const m=readMeta(body.project,body.slug),ver=m&&(body.version===undefined?latest(m):m.versions.find(v=>v.v===Number(body.version)));
         if(!ver)return json(404,{error:t('Document not found.')});
-        const snapshot=buildShareSnapshot({project:body.project,slug:body.slug,files:body.files,main:body.main,version:ver.v,originals:body.originals});
+        const snapshot=body.installers !== undefined ? await installerSnapshot(body) : buildShareSnapshot({project:body.project,slug:body.slug,files:body.files,main:body.main,version:ver.v,originals:body.originals});
         const id=crypto.randomBytes(16).toString('hex');
         for(const [key,p] of sharePreviews)if(p.until<Date.now())sharePreviews.delete(key);
         if(sharePreviews.size>=30)sharePreviews.delete(sharePreviews.keys().next().value);

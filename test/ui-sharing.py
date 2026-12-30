@@ -64,6 +64,44 @@ class SharingUI(unittest.TestCase):
         folder=os.environ.get('MYDASH_UI_SHOTS')
         if folder:Path(folder).mkdir(parents=True,exist_ok=True);self.page.screenshot(path=str(Path(folder)/(name+'.png')),full_page=True)
 
+    def test_download_share(self):
+        for name, platform in [('mac.zip','macOS arm64'), ('game.exe','Windows x64')]:
+            src=self.f.tmp/name
+            src.write_bytes(b'download test data')
+            self.f.cli('publish',str(src),'--title','Game 1.2.3 '+platform,'--force-project','test','--slug','build-'+name.split('.')[0],'--json')
+        self.page.goto(self.f.base+'/p/test/build-mac?l=en')
+        self.page.locator('[data-share-open]').click()
+        form=self.page.locator('#share-create-form')
+        form.locator('[data-build-add]').click()
+        form.locator('[data-build-index]').check(timeout=5000)
+        self.assertIn('Windows',form.locator('[data-other-label]').input_value())
+        form.locator('[data-share-preview]').click()
+        self.page.frame_locator('[data-share-preview-frame]').locator('.share-build button:disabled').nth(1).wait_for(timeout=6000)
+        self.page.locator('[data-share-preview-close]').click()
+        form.locator('[data-share-submit]').click()
+        result=self.page.locator('[data-share-result]'); result.wait_for(state='visible',timeout=6000)
+        url=result.locator('a').first.get_attribute('href');code=result.locator('code').inner_text()
+        guest=self.f.browser.new_context(viewport={'width':390,'height':844},accept_downloads=True)
+        self.addCleanup(guest.close);p=guest.new_page();p.on('pageerror',lambda e:self.errors.append(str(e)))
+        p.goto(url);self.assertNotIn('mac.zip',p.content())
+        p.locator('#share-code').fill(code);p.locator('[data-share-unlock] button').click()
+        p.locator('.share-build a').nth(1).wait_for(timeout=6000)
+        self.assertEqual(p.locator('.share-build a').count(),2)
+        self.assertTrue(p.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+        with p.expect_download(timeout=6000) as dl: p.locator('.share-build a').nth(1).click()
+        self.assertEqual(dl.value.suggested_filename,'game.exe')
+        self.assertEqual(Path(dl.value.path()).read_bytes(),b'download test data')
+        p.locator('[data-share-comment] textarea').fill('It worked.')
+        p.locator('[data-share-comment] button').click()
+        p.locator('.share-comments').get_by_text('It worked.').wait_for(timeout=5000)
+        self.page.locator('[data-share-tab=manage]').click()
+        self.page.get_by_text('1 download started',exact=False).first.wait_for(timeout=5000)
+        card=self.page.locator('[data-share-id="'+url.split('/')[-1]+'"]')
+        card.get_by_text('It worked.',exact=True).wait_for(state='attached',timeout=5000)
+        card.locator('[data-share-action=edit]').click()
+        self.assertFalse(card.locator('select[name=mode]').is_visible())
+        self.assertTrue(card.locator('input[name=allowComments]').is_visible())
+
     def test_copy_share_information_works_on_a_plain_http_workbench(self):
         # Opened over plain http (a LAN address), the page is not a secure context and has no clipboard API.
         # Copying then goes through the old copy command, from a text box inside the open dialog.

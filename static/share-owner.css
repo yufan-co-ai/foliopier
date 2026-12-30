@@ -1,2 +1,6 @@
 /* Share dialog and share management: styles live in pages.css with the other workbench pages. */
 @media print { .share-action, .share-owner-dialog, .share-owner-settings { display: none !important; } }
+.share-build-option { border-top: 1px solid var(--fp-line); padding: var(--fp-s-2) 0; }
+.share-build-option > label:first-child { display: flex; align-items: center; gap: var(--fp-s-2); min-height: 40px; cursor: pointer; font-size: var(--fp-t-14); }
+.share-build-option small { display: block; }
+.share-owner-dialog [hidden], .share-owner-edit [hidden] { display: none !important; }

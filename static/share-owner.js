@@ -25,7 +25,7 @@
   let settingUp = false, afterExternalStep = '', networkRequest = 0, listRequest = 0;
   const storage = { get(k) { try { return sessionStorage.getItem(k); } catch { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch {} } };
   // One draft per item and main file: a draft made while reading another file of the item must not add that file here.
-  const draftKey = boot ? `mydash.share.draft:${boot.project}/${boot.slug}:${boot.main}` : '';
+  const draftKey = boot ? `mydash.share.draft:${boot.project}/${boot.slug}:${boot.main}${boot.build ? ':'+boot.publication : ''}` : '';
   const dateText = value => { const date = new Date(value); return Number.isFinite(date.getTime()) ? date.toLocaleString(document.documentElement.lang || undefined, { timeZoneName: 'short' }) : ''; };
   const localDate = value => { const d = new Date(value); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
   const safeReturn = value => { try { const u = new URL(value, location.origin); return u.origin === location.origin && u.pathname.startsWith('/p/') ? u.pathname + u.search : ''; } catch { return ''; } };
@@ -71,6 +71,8 @@
       FILE_MISSING: T('A selected file is missing from this version. Publish the document again, then share it.'),
       SOURCE_MISSING: T('A selected file is missing from this version. Publish the document again, then share it.'),
       DOCUMENT_UNAVAILABLE: T('A selected file is missing from this version. Publish the document again, then share it.'),
+      INSTALLER_TOO_LARGE: T('Each download must be 1 GB or smaller.'),
+      FIXED_INSTALLERS: T('Create a new link to change the download files.'),
       TOO_LARGE: T('The selected files are too large to share (200 MB for video and audio, 20 MB for everything else, 2 MB for each text file). Select fewer files.'),
       UNSUPPORTED_FILE: T('This type of file cannot be shared on the internet yet.'),
       SENSITIVE_FILE: T('A selected file looks like it contains a password, key or token, so nothing was shared. Remove it from the document or leave that file out.'),
@@ -198,7 +200,7 @@
     if (submit) submit.disabled = s.phase !== 'configured' || posting;
     const pdf = $('[data-sharing-article-pdf]');
     if (pdf) {
-      pdf.hidden = s.pdfReady;
+      pdf.hidden = Boolean(boot?.build) || s.pdfReady;
       if (!pdf.hidden) $('a', pdf).href = setupLink();
     }
     if (!settings) return;
@@ -224,6 +226,7 @@
   function persistDraft() {
     if (!form || !draftKey) return;
     const values = {};
+    if (boot.build) values.buildLabel = $('[data-build-label]',form).value;
     for (const input of form.elements) if (input.name && input.name !== 'files') values[input.name] = input.type === 'checkbox' ? input.checked : input.value;
     values.files = $$('[name="files"]:checked', form).map(i => i.value);
     storage.set(draftKey, JSON.stringify(values));
@@ -232,6 +235,7 @@
     if (!form) return;
     try {
       const values = JSON.parse(storage.get(draftKey) || 'null');
+      if (values && boot.build && values.buildLabel) $('[data-build-label]',form).value = values.buildLabel;
       if (values) for (const input of form.elements) {
         if (!input.name) continue;
         if (input.name === 'files') input.checked = input.disabled || values.files?.includes(input.value);
@@ -242,14 +246,52 @@
     selectionCount();
     optionSummary();
   }
+  const buildChoices = [];
+  function chosenBuilds() {
+    return [{ ...boot.build, label: $('[data-build-label]', form).value.trim() },
+      ...$$('[data-build-index]:checked', form).map(box => {
+        const {slug, version, path, publication} = buildChoices[Number(box.dataset.buildIndex)];
+        return { slug, version, path, publication, label: box.closest('div').querySelector('[data-other-label]').value.trim() };
+      })];
+  }
+  async function showBuildChoices(e) {
+    const button = e.currentTarget;
+    button.disabled = true;
+    try {
+      const {choices} = await request('/api/shares/installers', { project: boot.project });
+      const options = $('[data-build-options]', form);
+      buildChoices.push(...choices.filter(i => i.slug !== boot.slug || i.path !== boot.main));
+      options.innerHTML = buildChoices.map((i,index) => `<div class="share-build-option">
+        <label><input type="checkbox" data-build-index="${index}"> <span>${esc(i.title)}<small>${esc(i.path)} · ${(i.size/1048576).toFixed(1)} MB</small></span></label>
+        <label class="share-owner-field" hidden>${esc(T('Platform and version'))}<input data-other-label maxlength="80" disabled value="${esc(i.label)}"></label></div>`).join('')
+        || `<p class="share-owner-hint">${esc(T('No other packages were found in this project.'))}</p>`;
+      options.onchange = event => {
+        if (!event.target.matches('[data-build-index]')) return;
+        const box = event.target, field = box.closest('div').querySelector('[data-other-label]');
+        if (box.checked && chosenBuilds().length > 8) {
+          box.checked = false; message(T('Choose up to 8 downloads.'), true);
+        }
+        field.disabled = field.closest('label').hidden = !box.checked;
+        field.required = box.checked;
+      };
+      button.hidden = true;
+    } catch (err) { failure(err); } finally { button.disabled = false; }
+  }
   function selectionCount() {
     if (!form) return;
+    if (boot.build) return;
     $('[data-share-selected-count]', form).textContent = T('{n} file selected|{n} files selected', { n: $$('[name="files"]:checked', form).length });
   }
   // What the folded options are set to, so that nothing visitors may do is out of sight
   function optionSummary() {
     if (!form) return;
     const f = form.elements, title = f.title.value.trim();
+    if (boot.build) {
+      f.mode.value = 'fixed'; f.allowPdf.checked = false; f.allowOriginal.checked = true;
+      $('[data-share-more-sum]',form).textContent = [title, T('Fixed version'), T('Downloads allowed'),
+        f.allowComments.checked ? T('Private comments allowed') : T('No comments')].join(' · ');
+      return;
+    }
     const downloads = f.allowPdf.checked && f.allowOriginal.checked ? T('Downloads allowed') : f.allowPdf.checked ? T('PDF downloads only')
       : f.allowOriginal.checked ? T('Original file downloads only') : T('No downloads');
     $('[data-share-more-sum]', form).textContent = [title === boot.title ? '' : title, f.publisher.value.trim(), f.mode.selectedOptions[0]?.textContent,
@@ -266,6 +308,10 @@
       files: $$('[name="files"]:checked', form).map(i => i.value), title: form.elements.title.value.trim(), publisher: form.elements.publisher.value.trim(),
       mode: form.elements.mode.value, allowPdf: form.elements.allowPdf.checked, allowOriginal: form.elements.allowOriginal.checked, allowComments: form.elements.allowComments.checked };
     // The Office files whose row said they go out as originals: the owner's explicit consent.
+    if (boot.build) {
+      data.installers = chosenBuilds();
+      if (data.installers.some(i => !i.label)) throw new Error(T('Enter a platform and version for each download.'));
+    }
     data.originals = data.files.filter(path => boot.files?.some(f => f.path === path && f.original));
     if (form.elements.duration.value === 'custom') {
       const until = new Date(form.elements.expiresAt.value).getTime();
@@ -294,7 +340,7 @@
     if (!shareList.length) { manager.innerHTML = `<p class="share-owner-hint">${esc(T('No shares yet.'))}</p>`; return; }
     manager.innerHTML = shareList.map(s => {
       const comments = feedback.filter(c => c.shareId === s.id);
-      return `<article class="share-owner-card" data-share-id="${s.id}"><div class="share-owner-head"><h3>${esc(s.title)}</h3><span class="share-owner-badge">${esc(statusLabel(s.status))}</span></div><p class="share-owner-hint">${esc(s.mode === 'fixed' ? T('Fixed version') : T('Following published updates'))} · v${s.version} · ${esc(T('Expires'))} ${esc(dateText(s.expiresAt))}</p>${s.pendingVersion ? `<p class="share-owner-status">${esc(T('Version {v} needs approval. Visitors still see the previous shared version.', { v: s.pendingVersion }))}</p>${s.reviewPublication ? `<a href="${esc(sourceLink(s, s.pendingVersion, s.reviewPublication))}" target="_blank" rel="noopener">${esc(T('Review version {v}', { v: s.pendingVersion }))}</a>` : ''}` : ''}<div class="share-owner-actions">${publicUrl(s.id) ? `<a class="act" href="${esc(publicUrl(s.id))}" target="_blank" rel="noopener noreferrer">${esc(T('Open share link'))}</a>` : ''}<button type="button" class="act" data-share-action="copy-link">${esc(T('Copy link'))}</button><button type="button" class="act" data-share-action="edit"${s.revoked ? ' disabled' : ''}>${esc(T('Edit share'))}</button>${!s.revoked ? `<button type="button" class="act" data-share-action="extend">${esc(T('Extend 24 hours'))}</button>` : ''}<button type="button" class="act" data-share-action="reset-code"${s.status !== 'active' ? ' disabled' : ''}>${esc(T('Reset access code'))}</button>${s.pendingVersion ? `<button type="button" class="act" data-share-action="approve-version"${s.revoked || !s.reviewPublication ? ' disabled' : ''}>${esc(T('Approve new version'))}</button>` : ''}<button type="button" class="act share-owner-danger" data-share-action="revoke"${s.revoked ? ' disabled' : ''}>${esc(T('Stop share'))}</button></div>${codes.has(s.id) ? `<p>${esc(T('Access code'))}: <code>${esc(codes.get(s.id))}</code> <button type="button" class="act" data-share-action="copy-code">${esc(T('Copy code'))}</button> <button type="button" class="act" data-share-action="copy-information">${esc(T('Copy share information'))}</button></p>` : ''}<div data-share-edit-host></div><details${comments.some(c => c.status === 'open') ? ' open' : ''}><summary class="fp-fold">${esc(T('External comments'))} (${comments.length})</summary>${comments.map(c => `<article class="share-owner-comment"><strong>${esc(c.nickname || T('Anonymous visitor'))}</strong><small>${esc(c.file)} · v${c.version} · ${esc(dateText(c.createdAt))}</small><p>${esc(c.text)}</p>${c.status === 'open' ? `<button type="button" class="act" data-share-resolve="${esc(c.id)}">${esc(T('Mark handled'))}</button>` : `<small>${esc(T('Handled'))}</small>`}</article>`).join('')}</details></article>`;
+      return `<article class="share-owner-card" data-share-id="${s.id}"><div class="share-owner-head"><h3>${esc(s.title)}</h3><span class="share-owner-badge">${esc(statusLabel(s.status))}</span></div><p class="share-owner-hint">${esc(s.mode === 'fixed' ? T('Fixed version') : T('Following published updates'))} · v${s.version} · ${esc(T('Expires'))} ${esc(dateText(s.expiresAt))}</p>${(s.installers || []).map(i => `<p class="share-owner-hint">${esc(i.label)} · ${esc(i.path)} · ${esc(T('{n} download started|{n} downloads started', {n:i.downloads}))}</p>`).join('')}${s.pendingVersion ? `<p class="share-owner-status">${esc(T('Version {v} needs approval. Visitors still see the previous shared version.', { v: s.pendingVersion }))}</p>${s.reviewPublication ? `<a href="${esc(sourceLink(s, s.pendingVersion, s.reviewPublication))}" target="_blank" rel="noopener">${esc(T('Review version {v}', { v: s.pendingVersion }))}</a>` : ''}` : ''}<div class="share-owner-actions">${publicUrl(s.id) ? `<a class="act" href="${esc(publicUrl(s.id))}" target="_blank" rel="noopener noreferrer">${esc(T('Open share link'))}</a>` : ''}<button type="button" class="act" data-share-action="copy-link">${esc(T('Copy link'))}</button><button type="button" class="act" data-share-action="edit"${s.revoked ? ' disabled' : ''}>${esc(T('Edit share'))}</button>${!s.revoked ? `<button type="button" class="act" data-share-action="extend">${esc(T('Extend 24 hours'))}</button>` : ''}<button type="button" class="act" data-share-action="reset-code"${s.status !== 'active' ? ' disabled' : ''}>${esc(T('Reset access code'))}</button>${s.pendingVersion ? `<button type="button" class="act" data-share-action="approve-version"${s.revoked || !s.reviewPublication ? ' disabled' : ''}>${esc(T('Approve new version'))}</button>` : ''}<button type="button" class="act share-owner-danger" data-share-action="revoke"${s.revoked ? ' disabled' : ''}>${esc(T('Stop share'))}</button></div>${codes.has(s.id) ? `<p>${esc(T('Access code'))}: <code>${esc(codes.get(s.id))}</code> <button type="button" class="act" data-share-action="copy-code">${esc(T('Copy code'))}</button> <button type="button" class="act" data-share-action="copy-information">${esc(T('Copy share information'))}</button></p>` : ''}<div data-share-edit-host></div><details${comments.some(c => c.status === 'open') ? ' open' : ''}><summary class="fp-fold">${esc(T('External comments'))} (${comments.length})</summary>${comments.map(c => `<article class="share-owner-comment"><strong>${esc(c.nickname || T('Anonymous visitor'))}</strong><small>${esc(c.file)} · v${c.version} · ${esc(dateText(c.createdAt))}</small><p>${esc(c.text)}</p>${c.status === 'open' ? `<button type="button" class="act" data-share-resolve="${esc(c.id)}">${esc(T('Mark handled'))}</button>` : `<small>${esc(T('Handled'))}</small>`}</article>`).join('')}</details></article>`;
     }).join('');
   }
   function showEdit(s, card) {
@@ -315,6 +361,14 @@
       allowPdf: Boolean(s.allowPdf), allowOriginal: Boolean(s.allowOriginal), allowComments: Boolean(s.allowComments) };
     host.innerHTML = `<form class="share-owner-edit"><label class="share-owner-field">${esc(T('Public title'))}<input name="title" maxlength="300" value="${esc(s.title)}" required></label><label class="share-owner-field">${esc(T('Expires at (your local time)'))}<input type="datetime-local" name="expiresAt" value="${esc(localDate(s.expiresAt))}" required></label><label class="share-owner-field">${esc(T('Document updates'))}<select name="mode"><option value="latest"${s.mode === 'latest' ? ' selected' : ''}>${esc(T('Follow published updates'))}</option><option value="fixed"${s.mode === 'fixed' ? ' selected' : ''}>${esc(T('Fixed version'))}</option></select></label><fieldset class="share-owner-files"><legend>${esc(T('Files to share'))}</legend>${candidates.map(f => `<label><input type="checkbox" name="files" value="${esc(f.path)}"${s.files.includes(f.path) ? ' checked' : ''}${f.path === s.main ? ' disabled' : ''}><span>${esc(f.path)}${f.original ? ` <small class="share-owner-original">${esc(T('No PDF preview: visitors can only download the original file, with any notes and comments in it'))}</small>` : ''}</span></label>`).join('')}</fieldset><p class="share-owner-hint">${esc(T('To add new files, open the document and review its latest content.'))} <a href="${esc(sourceLink(s))}">${esc(T('Open document'))}</a></p><div class="share-owner-checks"><label><input type="checkbox" name="allowPdf"${s.allowPdf ? ' checked' : ''}>${esc(T('Allow PDF downloads'))}</label><label><input type="checkbox" name="allowOriginal"${s.allowOriginal ? ' checked' : ''}>${esc(T('Allow original file downloads'))}</label><label><input type="checkbox" name="allowComments"${s.allowComments ? ' checked' : ''}>${esc(T('Allow private comments'))}</label><label><input type="checkbox" name="approveVersion"${reviewPublication ? '' : ' disabled'}>${esc(T('Approve resources in version {v} after review', { v: reviewVersion }))}</label></div>${reviewPublication ? `<p class="share-owner-hint"><a href="${esc(sourceLink(s, reviewVersion, reviewPublication))}" target="_blank" rel="noopener">${esc(T('Review version {v}', { v: reviewVersion }))}</a></p>` : ''}<div class="share-owner-actions"><button type="submit" class="btn">${esc(T('Save'))}</button><button type="button" class="act" data-share-edit-cancel>${esc(T('Cancel'))}</button></div></form>`;
     $('[data-share-edit-cancel]', host).onclick = () => { editingId = ''; renderManagement(); };
+    if (s.installers) {
+      for (const name of ['mode','allowPdf','allowOriginal','approveVersion']) {
+        const field = $('form',host).elements[name];
+        field.closest('label').hidden = field.disabled = true;
+      }
+      $('fieldset',host).hidden = true;
+      $('.share-owner-hint',host).textContent = T('Create a new link to change the download files.');
+    }
     $('form', host).onsubmit = async e => {
       e.preventDefault(); const f = e.currentTarget;
       const fields = { title: f.elements.title.value.trim(), mode: f.elements.mode.value,
@@ -325,6 +379,7 @@
         if (!Number.isFinite(expiry) || expiry <= Date.now() || expiry > Date.now() + 30 * 86400_000) { message(T('Choose a future expiry within 30 days.'), true); return; }
         fields.expiresAt = new Date(expiry).toISOString();
       }
+      if (s.installers) for (const key of ['mode','files','allowPdf','allowOriginal']) delete fields[key];
       const changes = Object.entries(fields).filter(([key, value]) => key === 'files'
         ? JSON.stringify([...value].sort()) !== JSON.stringify([...original.files].sort())
         : value !== (key === 'title' ? original.title.trim() : original[key]));
@@ -501,8 +556,11 @@
     // a field that needs attention must be on screen for the browser to point at it
     form.addEventListener('invalid', e => { const more = e.target.closest('details'); if (more) more.open = true; }, true);
     const selectFiles = all => { $$('[name="files"]', form).forEach(input => { input.checked = input.disabled || all; }); selectionCount(); persistDraft(); };
-    $('[data-share-select-all]').onclick = () => selectFiles(true);
-    $('[data-share-select-main]').onclick = () => selectFiles(false);
+    if (boot.build) $('[data-build-add]').onclick = showBuildChoices;
+    else {
+      $('[data-share-select-all]').onclick = () => selectFiles(true);
+      $('[data-share-select-main]').onclick = () => selectFiles(false);
+    }
     form.onsubmit = async e => {
       e.preventDefault(); if (posting) return;
       try {

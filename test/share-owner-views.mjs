@@ -33,9 +33,9 @@ test('any page that can be shared can be the main file, not only Markdown', () =
     assert.match(html, /id="share-create-form"/);
     assert.match(html, new RegExp(`value="${rel.replace('.', '\\.')}" checked disabled`));
   }
-  // reading a page that cannot go out (an archive): the item's main file is offered instead
+  // Archives use a separate fixed download form, never the document selection.
   const bundle = { path: 'bundle.zip', kind: 'binary', size: 5 };
-  assert.equal(boot(sharingItemPanel(meta, { ...ver, files: [...ver.files, bundle] }, 'bundle.zip')).main, 'deck.pptx');
+  assert.equal(boot(sharingItemPanel(meta, { ...ver, files: [...ver.files, bundle] }, 'bundle.zip')).main, 'bundle.zip');
   // a deck without its PDF preview goes out only when ticked, so it is never the main file
   const bare = { ...ver, files: [{ ...ver.files[0], preview: undefined }, ...ver.files.slice(1)] };
   const bareHtml = sharingItemPanel(meta, bare, 'deck.pptx');
@@ -45,8 +45,11 @@ test('any page that can be shared can be the main file, not only Markdown', () =
   const onlyDeck = sharingItemPanel(meta, { ...bare, files: [bare.files[0]] }, 'deck.pptx');
   assert.doesNotMatch(onlyDeck, /share-create-form/);
   assert.match(onlyDeck, /Office files without a PDF preview can only be added/);
-  // nothing to share: say so, and offer no form
-  const none = sharingItemPanel(meta, { ...ver, main: 'bundle.zip', files: [bundle] }, 'bundle.zip');
+  const download = sharingItemPanel(meta, { ...ver, main: 'bundle.zip', files: [bundle] }, 'bundle.zip');
+  assert.match(download, /data-build-add/);
+  assert.equal(boot(download).build.path, 'bundle.zip');
+  const unknown = { ...bundle, path: 'private.bin' };
+  const none = sharingItemPanel(meta, { ...ver, main: unknown.path, files: [unknown] }, unknown.path);
   assert.equal(boot(none).main, '');
   assert.doesNotMatch(none, /share-create-form/);
   assert.match(none, /None of these files can be shared on the internet yet/);

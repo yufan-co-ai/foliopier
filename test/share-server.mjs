@@ -81,3 +81,70 @@ test('asset URLs cannot mix versions and fixed shares use the explicitly reviewe
  const fixed=await createShare({project:'p',slug:'s',main:'main.md',files:['main.md'],mode:'fixed',version:1});assert.equal(fixed.share.version,1);
  await assert.rejects(createShare({project:'p',slug:'s',main:'main.md',files:['main.md'],mode:'latest',version:1}),e=>e.code==='DOCUMENT_UPDATED');
 });
+
+test('fixed downloads link selected builds, range requests and feedback without enabling document assets', async () => {
+  const { installerChoices, installerSnapshot, isInstaller } = await import('../lib/share-resources.mjs');
+  const { updateShare, getShare, listShares } = await import('../lib/shares.mjs');
+  for (const ext of ['zip','DMG','exe','pkg','msi','apk']) assert.ok(isInstaller('game.' + ext));
+  for (const file of ['../game.zip','_private.zip','file.zip.js','foo.sh','foo.env','.git/a.zip']) assert.ok(!isInstaller(file));
+  const contents = Buffer.from('0123456789abcdef');
+  for (const [slug, file] of [['apple','mac.zip'],['win','game.exe']]) {
+    const dir = path.join(home,'data','p',slug);
+    fs.mkdirSync(path.join(dir,'v1'), {recursive:true});
+    fs.writeFileSync(path.join(dir,'v1',file), contents);
+    fs.writeFileSync(path.join(dir,'meta.json'), JSON.stringify({versions:[{
+      v:1, main:file, title:'Private game 1.2.3', time:new Date().toISOString(),
+      files:[{path:file, size:contents.length, kind:'binary', src:'/private/owner'}]
+    }]}));
+  }
+  // A large file must be rejected before it is read into memory or hashed.
+  const huge = path.join(home, 'data', 'p', 'large');
+  fs.mkdirSync(path.join(huge, 'v1'), {recursive:true});
+  fs.writeFileSync(path.join(huge,'v1','huge.dmg'),'');
+  fs.writeFileSync(path.join(huge,'meta.json'), JSON.stringify({versions:[{
+    v:1, main:'huge.dmg',files:[{path:'huge.dmg',size:1024**3+1}]
+  }]}));
+  const choices = await installerChoices('p');
+  const installers = ['apple','win'].map(slug => choices.find(i => i.slug === slug));
+  const opts = {project:'p',slug:'apple',version:1,files:['mac.zip'],main:'mac.zip',title:'Get game',
+    mode:'fixed',allowOriginal:true,installers};
+  for (const change of [{mode:'latest'}, {allowOriginal:false}, {installers:[]}, {installers:[...installers, installers[0]]},
+    {installers:[installers[0],{...installers[1],publication:'changed'}]}, {installers:[installers[0],{...installers[1],slug:'../win'}]}]) {
+    await assert.rejects(installerSnapshot({...opts,...change}));
+  }
+  await assert.rejects(installerSnapshot({...opts,installers:[installers[0],choices.find(i=>i.slug==='large')]}),
+    {code:'INSTALLER_TOO_LARGE'});
+  const {withShareVersionReferences} = await import('../lib/shares.mjs');
+  const {share,code} = await createShare(opts), route='/s/'+share.id;
+  assert.equal(await withShareVersionReferences(ref => ref('p','win',1)), 'share');
+  await assert.rejects(updateShare(share.id, {mode:'latest'}), {code:'FIXED_INSTALLERS'});
+  await updateShare(share.id, {title:'Get the game'});
+  const rev = getShare(share.id).snapshot.fingerprint;
+  const download = n => base+route+'/download?i='+n+'&rev='+rev;
+  assert.equal((await fetch(download(0))).status,401);
+  const auth = await post(route+'/unlock',{code});
+  const Cookie = auth.headers.get('set-cookie').split(';')[0];
+  const get = (i,headers={},method='GET') => fetch(download(i),{method, headers:{Cookie,...headers}});
+  const html = await (await fetch(base+route, {headers:{Cookie}})).text();
+  assert.match(html,/game\.exe/); assert.match(html,/mac\.zip/);
+  assert.doesNotMatch(html,/Private game|private\/owner|download\?i=2/);
+  assert.equal((await get(2)).status,404);
+  assert.equal((await fetch(base+route+'/original?file=mac.zip&v=1',{headers:{Cookie}})).status,403);
+  assert.equal((await get(0,{},'HEAD')).headers.get('content-length'), String(contents.length));
+  assert.equal((await get(0,{Range:'bytes=100-'})).status,416);
+  const first = await get(0,{Range:'bytes=0-3'});
+  assert.equal(first.status,206);assert.equal(await first.text(),'0123');
+  assert.match(first.headers.get('content-disposition'),/^attachment/);
+  assert.equal(first.headers.get('content-type'),'application/octet-stream');
+  const rest = await get(0,{Range:'bytes=4-','If-Range':first.headers.get('etag')});
+  assert.equal(rest.status,206);assert.equal(await rest.text(),'456789abcdef');
+  const win = await get(1,{Range:'bytes=4-','If-Range':'"stale"'});
+  assert.equal(win.status,200);assert.deepEqual(Buffer.from(await win.arrayBuffer()),contents);
+  const counts = () => listShares({project:'p',slug:'apple'})[0].installers.map(i=>i.downloads);
+  for (let n=0; n<100 && counts().includes(0); n++) await new Promise(r=>setTimeout(r,20));
+  assert.deepEqual(counts(),[1,1]);
+  fs.writeFileSync(path.join(home,'data','p','win','v1','game.exe'),Buffer.alloc(contents.length,1));
+  assert.equal((await get(1)).status,410);
+  await revokeShare(share.id);assert.equal((await get(0)).status,410);
+  assert.equal(await withShareVersionReferences(ref => ref('p','win',1)), undefined);
+});
