@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.6 (2026-12-30)
+
+- Share installers for several platforms with one link and access code. Open a published ZIP, DMG, PKG, EXE, MSI or APK, choose **Share**, then **Add another platform** to include other builds from the same project. Each link supports up to 8 files, up to 1 GB each.
+- Visitors can check the platform, version, size and SHA-256 checksum for each file, resume downloads in supported browsers and leave private comments when allowed. **Manage shares** shows how many times each download started.
+- Download links stay on the builds you selected. Create a new link to distribute an update. Check archive contents before sharing, as visitors receive the entire file.
+- No setup changes are needed if internet sharing is already enabled. For first-time setup, turn on **Settings → Internet document sharing** and keep the sharing computer online.
+
 ## 0.6.5 (2026-12-30)
 
 - If you skip a Codex question and start a new turn, FolioPier clears the old reminder without treating your next message as an answer. Taking a break alone won't dismiss the question.
