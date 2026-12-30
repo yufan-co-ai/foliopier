@@ -1109,9 +1109,10 @@ class RedesignUI(fx.RedesignBase):
         """A new prompt arrives as the `response` SSE event: the rail badge, the tab-bar badge and the tab title follow without a reload."""
         p = self.doc_page()
         p.add_init_script("""(() => { const ES = window.EventSource; if (!ES) return;
-          window.EventSource = class extends ES { constructor(...a) { super(...a); this.addEventListener('open', () => { window.__esOpen = true; }); } }; })()""")
+          window.EventSource = class extends ES { constructor(...a) { super(...a); this.addEventListener('open', () => { document.documentElement.dataset.testEsOpen = 'true'; }); } }; })()""")
         p.goto(self.base + self.DOC)
-        p.wait_for_function('window.__esOpen === true')
+        # Observe the real EventSource open event without evaluating a string under the page CSP.
+        expect(p.locator('html')).to_have_attribute('data-test-es-open', 'true', timeout=30000)
         p.evaluate('window.__samePage = 1')
         n = self.needs_count()
         rail = p.locator('.fp-rail [data-nav=needs] [data-needs-badge]')
