@@ -349,6 +349,30 @@ class ReviewUI(unittest.TestCase):
         self.shot('native-question-reconnected-mobile')
         self.post('/api/prompts/' + p['id'] + '/cancel', {})
 
+    def test_native_question_dismiss_while_reconnecting_never_sends_an_answer(self):
+        p = self.post('/api/prompts', {'tool': 'codex', 'kind': 'question', 'cwd': '/isolated/old-question',
+            'session': '55555555-5555-4555-8555-555555555555', 'both': True,
+            'native': {'tool': 'request_user_input_async', 'callId': 'browser-dismiss'},
+            'payload': {'questions': [{'question': 'Keep this choice?', 'options': ['A', 'B']}]}})
+        self.page.set_viewport_size({'width': 375, 'height': 760})
+        self.go('/prompts/' + p['id'])
+        self.page.locator('.pr-q input[value="A"]').check()
+        requests = []
+        self.page.on('request', lambda r: requests.append(r.url) if '/api/prompts/' + p['id'] + '/' in r.url else None)
+        held = []
+        self.page.route('**/api/prompts/' + p['id'] + '/reconnect', lambda route: held.append(route))
+        with self.page.expect_request('**/api/prompts/' + p['id'] + '/reconnect'):
+            self.page.locator('[data-act="reconnect"]').click()
+        self.assertTrue(self.page.locator('.pr-go').is_disabled())
+        close = self.page.locator('[data-act="dismiss"]')
+        self.assertTrue(close.is_enabled())
+        self.assertLessEqual(close.bounding_box()['x'] + close.bounding_box()['width'], 375)
+        close.click()
+        held[0].abort()
+        self.page.locator('.pr-cancelled').wait_for()
+        self.assertEqual(sum(url.endswith('/cancel') for url in requests), 1)
+        self.assertFalse(any(url.endswith('/answer') for url in requests))
+
     def test_native_codex_default_question_mode(self):
         self.go('/settings?section=sessions#s-padvanced')
         self.assertEqual(self.page.locator('#s-pcodex').input_value(), 'parallel')

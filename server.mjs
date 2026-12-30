@@ -1253,6 +1253,7 @@ async function handlePost(req, res) {
         if (await closeRejectedCodexQuestion(p)) return json(409, { error: nativeFailureMessage('question_rejected'), status: 'cancelled' });
         try {
           const result = await nativeQuestions.check(p, { refresh: true, recover: true, authorize: () => promptsEnabled() && getPrompt(id)?.status === 'pending' && !getPrompt(id)?.nativeDelivery });
+          if (p.status !== 'pending') return json(409, { error: 'already handled', status: p.status });
           setNativeFailure(id, null);
           if (result.state === 'answered') { setPromptStatus(id, 'terminal'); wakePrompt(id); }
           if (result.state === 'cancelled') {
@@ -1261,6 +1262,7 @@ async function handlePost(req, res) {
           }
           return json(200, { ok: true, ...result });
         } catch (e) {
+          if (p.status !== 'pending') return json(409, { error: 'already handled', status: p.status });
           const reason = nativeFailureReason(e.reason); setNativeFailure(id, reason, e);
           return json(503, { error: nativeFailureMessage(reason), ...getPrompt(id).nativeFailure });
         }
@@ -1363,6 +1365,14 @@ async function handlePost(req, res) {
       const p = getPrompt(id); if (!p) return json(404, { error: 'no such prompt' });
       if (p.cliFirst && action === 'release') return json(409, { error: 'already available in Codex', status: p.status });
       if (p.status !== 'pending') return json(409, { error: 'already ' + p.status, status: p.status });
+      // An old App reminder is local only. Never discard a send that could still be delivered.
+      if (action === 'cancel' && p.native?.tool === 'request_user_input_async' && ['moved_on', 'dismissed'].includes(body.reason)) {
+        if (req.mydashWhere === 'lan') return json(403, { error: t('Answer this native Codex question on the hosting computer or a trusted Tailscale connection.') });
+        if (p.nativeDelivery) return json(423, { status: 'pending', uncertain: true, error: t('This answer is already being sent or is awaiting confirmation. Check Codex before trying again.') });
+        dismissPrompt(id, body.reason);
+        wakePrompt(id);
+        return json(200, { ok: true, prompt: p });
+      }
       // The transcript watcher can see our own native response before its HTTP
       // receipt arrives. Let the in-flight sender reconcile which side won.
       if (p.nativeDelivery?.state === 'dispatching' && p.nativeDelivery.owner === questionOwner

@@ -22,7 +22,7 @@ const { default: os } = await import('node:os');
 const { default: path } = await import('node:path');
 const { spawn, execFileSync } = await import('node:child_process');
 const { StringDecoder } = await import('node:string_decoder');
-const { asyncQuestionResult, cliQuestionResult } = await import('../lib/codex-question-result.mjs');
+const { asyncQuestionResult, cliQuestionResult, watchAsyncQuestion } = await import('../lib/codex-question-result.mjs');
 const { parentAgent } = await import('../lib/session-process.mjs');
 const { agentIds, hookHost } = await import('../lib/agents.mjs');
 
@@ -99,7 +99,7 @@ function commandStarted(command, owners) {
 // watch <id> <会话记录> <call_id> <起始位置> <工具名> <Codex 的进程号>：Codex 软件里那道题答了，就把 mydash 上那份标成「在 Codex 里答了」。
 //   request_user_input：记录里出现这道题的输出，或者这一轮结束、被打断了
 //   request_user_input_async（桌面版）：工具马上就返回，答案是之后用户发来的一条消息（send_user_message_question_reply，带着 call_id）；
-//     只认原问题的用户答复；多题要全部答完，不用无关消息推断已回答
+//     多题要全部答完；用户另发消息并换轮时只撤掉旧提醒，不算作答
 //   Codex 进程没了（软件崩了、退出了），题也就没了。同时每 25 秒来问一次，免得被当成没人等了收掉。最多等一天
 if (watching || watchingClaudePermission) {
   let [, , , id, file, callId, from, toolName, ownerPid, questionCount, turnId] = process.argv;
@@ -124,7 +124,7 @@ if (watching || watchingClaudePermission) {
     let job;
     try { job = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { process.exit(0); }
     ({ file, from, ownerPid } = job);
-    ({ callId, tool: toolName } = job.binding);
+    ({ callId, tool: toolName, turnId } = job.binding);
     questionCount = job.request.payload.questions.length;
     const read = reader(file, from);
     let seen = '', result;
@@ -139,7 +139,8 @@ if (watching || watchingClaudePermission) {
     if (!id) process.exit(0);
   }
   const isAsync = toolName === 'request_user_input_async';
-  const next = reader(file, Number(from) || 0); let seen = ''; const answered = new Set();
+  const next = reader(file, Number(from) || 0); let seen = '';
+  const watchAsync = isAsync && watchAsyncQuestion(callId, Number(questionCount) || 1, turnId);
   // The terminal (or the Claude app) approved a long command: its result is only written when it finishes, but the shell it started shows up at once.
   // Claude: the snapshot is taken here, before anyone can answer, and only new children of Claude Code count.
   const started = watching && process.env.MYDASH_WATCH_CMD ? commandStarted(process.env.MYDASH_WATCH_CMD, new Set([Number(ownerPid)]))
@@ -158,6 +159,7 @@ if (watching || watchingClaudePermission) {
         } catch { return false; }
       });
     }
+    if (watchAsync) return watchAsync(chunk);
     seen = (seen + chunk).slice(-2 * 1024 * 1024);
     if (turnId) {
       const result = cliQuestionResult(seen, callId, turnId);
@@ -165,23 +167,6 @@ if (watching || watchingClaudePermission) {
       const count = Object.values(result.answers).filter(answer =>
         Array.isArray(answer?.answers) && answer.answers.some(value => typeof value === 'string' && value.trim())).length;
       return count >= (Number(questionCount) || 1) ? result : { cancelled: true };
-    }
-    if (isAsync) {
-      for (const line of seen.split('\n')) {
-        try {
-          const row = JSON.parse(line), p = row.payload;
-          if (row.type !== 'response_item' || p?.type !== 'message' || p.role !== 'user') continue;
-          const text = (p.content || []).filter(x => x.type === 'input_text' || x.type === 'text').map(x => x.text || '').join('\n').trim();
-          const m = /^<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>$/.exec(text);
-          if (!m) continue;
-          const replies = JSON.parse(m[1]);
-          for (const r of Array.isArray(replies) ? replies : [replies]) {
-            const id = JSON.parse(r.questionItemId);
-            if (Array.isArray(id) && id[0] === toolName && id[1] === callId && Number.isInteger(id[2]) && typeof r.answer === 'string') answered.add(id[2]);
-          }
-        } catch {}
-      }
-      return Array.from({ length: Number(questionCount) || 1 }, (_, i) => i).every(i => answered.has(i));
     }
     return (callId ? seen.includes(`"call_id":"${callId}"`) : /"type":"(function_call_output|custom_tool_call_output)"/.test(seen)) || /"type":"(task_complete|turn_aborted)"/.test(seen);
   };
@@ -195,7 +180,7 @@ if (watching || watchingClaudePermission) {
     result ||= done();
     const stopped = sessionGone() || Date.now() - t0 > 86400_000;
     if (result || stopped) {
-      const reason = result && !result.cancelled ? 'terminal' : 'cancelled';
+      const reason = result?.reason || (result && !result.cancelled ? 'terminal' : 'cancelled');
       const r = await post(`/api/prompts/${id}/cancel`, { reason });
       if (stopped || r && r.prompt?.status !== 'pending') process.exit(0);
     }
@@ -248,7 +233,7 @@ const codexBoth = codexApp && (codexMode === 'parallel' || cliQuestion || (codex
 // 只认长得对的值，别的都当没有。只管权限确认；选择题和计划确认不动。
 const bridge = process.env.CLAUDE_CODE_BRIDGE_SESSION_ID;
 const remote = agent === 'claude' && kind === 'permission' && typeof bridge === 'string' && /^session_[A-Za-z0-9]{8,64}$/.test(bridge) ? bridge : '';
-const request = { tool: agent, kind, session: input.session_id || '', cwd: input.cwd || '', payload, both: (agent === 'claude' && event === 'PermissionRequest') || codexBoth, appOnly: codexApp && !codexBoth, ...(remote ? { remote } : {}), ...(codexBoth ? { native: { tool, callId: input.tool_use_id, ...(cliQuestion ? { turnId: input.turn_id } : {}) } } : {}) };
+const request = { tool: agent, kind, session: input.session_id || '', cwd: input.cwd || '', payload, both: (agent === 'claude' && event === 'PermissionRequest') || codexBoth, appOnly: codexApp && !codexBoth, ...(remote ? { remote } : {}), ...(codexBoth ? { native: { tool, callId: input.tool_use_id, ...(cliQuestion || tool === 'request_user_input_async' ? { turnId: input.turn_id } : {}) } } : {}) };
 if (codexApp && tool === 'request_user_input_async') {
   if (typeof input.tool_use_id !== 'string' || !input.tool_use_id) process.exit(0);
   // PreToolUse sees arguments before Codex validates them. Let Codex finish
@@ -259,7 +244,7 @@ if (codexApp && tool === 'request_user_input_async') {
   await new Promise(resolve => {
     worker.on('error', resolve);
     worker.stdin.on('error', resolve);
-    worker.stdin.end(JSON.stringify({ file: transcript0, from, ownerPid: process.ppid, binding: { tool, callId: input.tool_use_id }, request }), resolve);
+    worker.stdin.end(JSON.stringify({ file: transcript0, from, ownerPid: process.ppid, binding: { tool, callId: input.tool_use_id, turnId: input.turn_id }, request }), resolve);
   });
   worker.unref();
   process.exit(0);
