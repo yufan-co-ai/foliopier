@@ -125,6 +125,7 @@ const nativeQuestionWaiting = () => {
     return (readJson(path.join(HOME, 'state', 'prompts.json'))?.items || []).some(p =>
       p.tool === 'codex' && p.kind === 'question' && p.session === id && p.status === 'pending'
       && p.both === true && !p.appOnly && p.native?.tool === 'request_user_input_async'
+      && (!p.native.turnId || !input.turn_id || p.native.turnId === input.turn_id)
       && typeof p.polledAt === 'number' && Date.now() - p.polledAt < 45_000);
   } catch { return false; }
 };

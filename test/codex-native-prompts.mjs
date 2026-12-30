@@ -221,7 +221,7 @@ async function fixture(t, promptSettings = {}, offlineWithQueue = false) {
   const saved = () => JSON.parse(fs.readFileSync(path.join(home, 'state/prompts.json'), 'utf8')).items;
   const prompt = async (id) => saved().find((p) => p.id === id);
   let count = 0;
-  const ask = async ({ rejected = false } = {}) => {
+  const ask = async ({ rejected = false, turn } = {}) => {
     const call = 'call_native_' + ++count;
     state.turns = [
       {
@@ -249,6 +249,7 @@ async function fixture(t, promptSettings = {}, offlineWithQueue = false) {
       cwd: project,
       tool_name: 'request_user_input_async',
       tool_use_id: call,
+      turn_id: turn,
       transcript_path: rollout,
       tool_input: { questions: [{ title: 'Choose route ' + count, options: ['A', 'B'] }] },
     };
@@ -381,6 +382,7 @@ test('native and mydash both show the question; web receipt wins without a trans
   assert.ok(page.includes('Reconnect Codex'));
   assert.ok(page.includes('Your question is saved.'));
   f.setOnWrite(async () => {
+    assert.equal((await f.post('/api/prompts/' + p.id + '/cancel', { reason: 'moved_on' })).status, 423);
     const cancelled = await f.post('/api/prompts/' + p.id + '/cancel', { reason: 'terminal' });
     assert.equal(cancelled.data.prompt.status, 'pending');
     await new Promise((r) => setTimeout(r, 50));
@@ -433,6 +435,9 @@ test('lost native receipt keeps the question unconfirmed and blocks retry instea
   const saved = await f.prompt(p.id);
   assert.equal(saved.status, 'pending');
   assert.equal(saved.nativeDelivery.state, 'uncertain');
+  for (const reason of ['dismissed', 'moved_on'])
+    assert.equal((await f.post('/api/prompts/' + p.id + '/cancel', { reason })).status, 423);
+  assert.equal((await f.prompt(p.id)).status, 'pending');
   const page = await (await fetch(f.base + '/prompts/' + p.id)).text();
   assert.match(page, /awaiting confirmation/);
   assert.doesNotMatch(page, /<div class="pr-acts">/);
@@ -502,4 +507,37 @@ test('an offline Codex question directs the user back to the original without qu
   assert.equal((await f.post(route + '/answer', { answers: { [text]: 'B' } })).status, 503);
   assert.deepEqual(JSON.parse(fs.readFileSync(f.queueState, 'utf8')).writes, []);
   assert.equal((await f.post(route + '/cancel', { reason: 'terminal' })).data.prompt.status, 'terminal');
+});
+
+test('moving on retires only the old async reminder without answering or sending a message', async (t) => {
+  if (process.platform === 'win32') return t.skip('desktop Unix IPC adapter');
+  const f = await fixture(t);
+  const { p, text } = await f.ask({ turn: 'original' });
+  assert.equal(p.native.turnId, 'original');
+  const append = (type, payload) => fs.appendFileSync(f.rollout, JSON.stringify({ type, payload }) + '\n');
+  append('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Continue with the next item' }] });
+  append('event_msg', { type: 'task_complete', turn_id: 'original' });
+  append('event_msg', { type: 'task_started', turn_id: 'next' });
+  const newer = await f.ask({ turn: 'next' });
+  await f.wait(async () => (await f.prompt(p.id)).status !== 'pending');
+  const old = await f.prompt(p.id);
+  assert.equal(old.status, 'cancelled');
+  assert.equal(old.closeReason, 'moved_on');
+  assert.equal(old.answer, undefined);
+  assert.equal((await f.prompt(newer.p.id)).status, 'pending');
+  assert.equal((await f.post('/api/prompts/' + p.id + '/answer', { answers: { [text]: 'A' } })).status, 409);
+  assert.equal(f.writes.length, 0);
+  await f.post('/api/prompts/' + newer.p.id + '/cancel', { reason: 'dismissed' });
+});
+
+test('an async question can be dismissed without submitting a selection or reconnecting', async (t) => {
+  if (process.platform === 'win32') return t.skip('desktop Unix IPC adapter');
+  const f = await fixture(t), { p } = await f.ask();
+  const page = () => fetch(f.base + '/prompts/' + p.id).then(r => r.text());
+  assert.match(await page(), /data-act="dismiss"/);
+  const { data } = await f.post('/api/prompts/' + p.id + '/cancel', { reason: 'dismissed' });
+  assert.equal(data.prompt.closeReason, 'dismissed');
+  assert.equal(data.prompt.answer, undefined);
+  assert.doesNotMatch(await page(), /data-act="answer"/);
+  assert.equal(f.writes.length, 0);
 });

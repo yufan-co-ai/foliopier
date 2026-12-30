@@ -24,6 +24,7 @@ function fixture(t) {
     config = {},
     agent = 'codex',
     event = 'Stop',
+    turn,
     active = false,
     state = 'idle',
     lang = 'en',
@@ -35,6 +36,7 @@ function fixture(t) {
       env: { ...process.env, MYDASH_HOME: home, MYDASH_LANG: lang },
       input: JSON.stringify({
         session_id: sid,
+        turn_id: turn,
         hook_event_name: event,
         stop_hook_active: active,
         last_assistant_message: message,
@@ -142,4 +144,37 @@ test('long-lived question heartbeats remain durable for the file-based Stop guar
     else process.env.MYDASH_HOME = previous;
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test('a live watcher for a previous turn cannot keep blocking the new turn', (t) => {
+  const { prompt, run } = fixture(t);
+  const first = { ...prompt, native: { ...prompt.native, turnId: 'turn-1' } };
+  assert.equal(run({ prompts: [first], turn: 'turn-2' }).output, '');
+  assert.equal(JSON.parse(run({ prompts: [first], turn: 'turn-1' }).output).decision, 'block');
+  const second = { ...prompt, native: { ...prompt.native, turnId: 'turn-2' } };
+  assert.equal(JSON.parse(run({ prompts: [first, second], turn: 'turn-2' }).output).decision, 'block');
+});
+
+test('the async watcher distinguishes a new request from tool feedback, late replies and partial answers', async () => {
+  const { watchAsyncQuestion } = await import('../lib/codex-question-result.mjs');
+  const line = (type, payload) => JSON.stringify({ type, payload }) + '\n';
+  const accepted = line('response_item', { type: 'function_call_output', call_id: 'call', output: '{"accepted":true}' });
+  const event = (type, turn_id) => line('event_msg', { type, turn_id });
+  const user = text => line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text }] });
+  const reply = (id, index) => user('<send_user_message_question_reply>' + JSON.stringify([{
+    questionItemId: JSON.stringify(['request_user_input_async', id, index]), answer: 'B',
+  }]) + '</send_user_message_question_reply>');
+  const end = event('task_complete', 'a');
+  const watcher = watchAsyncQuestion('call', 2, 'a');
+  assert.equal(watcher(accepted + end), null);
+  assert.equal(watcher(event('task_started', 'b') + user('<hook_prompt>keep waiting</hook_prompt>') + reply('other', 0)), null);
+  assert.equal(watcher(reply('call', 0) + user('more context')), null);
+  assert.equal(watcher(reply('call', 1)).reason, 'terminal');
+  const old = watchAsyncQuestion('call', 1);
+  assert.equal(old(accepted + end + user('move on').slice(0, 15)), null);
+  assert.equal(old(user('move on').slice(15)).reason, 'moved_on');
+  const live = watchAsyncQuestion('call', 1, 'a');
+  assert.equal(live(accepted + user('more context') + event('turn_aborted', 'other')), null);
+  assert.equal(live(end + reply('call', 0)).reason, 'terminal');
+  assert.equal(watchAsyncQuestion('call', 1, 'a')(accepted + event('turn_aborted', 'a')).reason, 'moved_on');
 });

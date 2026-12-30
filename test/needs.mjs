@@ -202,6 +202,9 @@ test('inline form: the same questions and data as the prompt page, scoped for se
   assert.match(inline.html, /data-pr-status/);
   assert.match(inline.html, /data-act="answer"/);
   assert.match(inline.html, /data-act="reconnect"/);
+  assert.match(inline.html, /data-act="dismiss"/);
+  assert.doesNotMatch(views.promptFormHtml(SNAPSHOTS['cli-first-offline']).html, /data-act="dismiss"/);
+  assert.doesNotMatch(views.promptFormHtml(SNAPSHOTS['native-queued']).html, /data-act="dismiss"/);
   assert.doesNotMatch(inline.html, /data-act="release"/);
   const plan = views.promptFormHtml(SNAPSHOTS.plan, { inline: true }).html;
   assert.match(plan, /class="pr-plan fp-plan-peek"/);

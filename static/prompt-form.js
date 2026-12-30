@@ -46,13 +46,25 @@
       const el = $('#pr-connection, [data-pr-connection]', root); if (el) { el.textContent = message; el.hidden = false; }
       const settings = $('[data-pr-web-first]', root); if (settings) settings.hidden = reason !== 'app_ipc_offline';
     };
+    let reconnecting;
     const go = async (path, body, okMsg, done = 'answered') => {
-      const active = $$('.pr-acts button:not(:disabled)', root);
+      // Dismissing needs no App connection. Ignore a late reconnect response.
+      const reconnect = path.endsWith('/reconnect');
+      if (path.endsWith('/cancel') && reconnecting) {
+        reconnecting.controller.abort();
+        for (const b of reconnecting.active) b.disabled = false;
+        reconnecting = null;
+        showConnection('');
+      }
+      const controller = reconnect ? new AbortController() : null;
+      const active = $$('.pr-acts button:not(:disabled)', root).filter(b => !reconnect || b.dataset.act !== 'dismiss');
+      if (controller) reconnecting = { controller, active };
       for (const b of active) b.disabled = true;
       quiet();
       try {
-        const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify(body) });
+        const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify(body), signal: controller?.signal });
         const result = await r.json().catch(() => ({}));
+        if (controller?.signal.aborted) return;
         if (r.status === 409 && result.status !== 'pending') { say(result.status === 'cancelled' && result.error ? result.error : T('This was already handled elsewhere.')); return settle('handled', 900); }
         if (!r.ok) {
           if (data.native && result.error) showConnection(result.error, result.reason);
@@ -69,7 +81,13 @@
           return;
         }
         toast(okMsg); settle(done, 700);
-      } catch { say(T('That did not work. Try again in a moment.')); for (const b of active) b.disabled = false; }
+      } catch {
+        if (controller?.signal.aborted) return;
+        say(T('That did not work. Try again in a moment.'));
+        for (const b of active) b.disabled = false;
+      } finally {
+        if (controller && reconnecting?.controller === controller) reconnecting = null;
+      }
     };
     for (const b of $$('.pr-acts [data-act]', root)) b.addEventListener('click', () => {
       const act = b.dataset.act; const base = `/api/prompts/${data.id}`;
