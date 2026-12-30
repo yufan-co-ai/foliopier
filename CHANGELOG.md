@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.5 (2026-12-30)
+
+- If you skip a Codex question and start a new turn, FolioPier clears the old reminder without treating your next message as an answer. Taking a break alone won't dismiss the question.
+- You can now choose **Close reminder** on the question page or in the **Needs you** list, even while Codex is reconnecting. The question stays in your history and nothing is sent to Codex.
+- No setup changes are required. If a reminder from before the update is still visible, refresh the page and choose **Close reminder**.
+
 ## 0.6.4 (2026-12-24)
 
 - FolioPier AI has a new logo: a tray with one orange pearl. If you added FolioPier AI to a phone's home screen, remove that icon and add it again from the browser to get the new one.
