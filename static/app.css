@@ -270,7 +270,7 @@ pre.mermaid.failed { color: var(--text-2); text-align: left; white-space: pre-wr
 .render-error { color: var(--fp-danger); }
 
 /* ---------- 提示 ---------- */
-.toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 80; padding: 10px 16px; border-radius: 10px; background: var(--text); color: var(--bg); font: 500 13px/1 var(--sans); white-space: nowrap; box-shadow: var(--shadow-2); opacity: 0; pointer-events: none; transform: translate(-50%, 16px); transition: .25s; }
+.toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 80; padding: 8px 16px; border-radius: 10px; background: var(--text); color: var(--bg); font: 500 13px/1.4 var(--sans); width: max-content; max-width: calc(100vw - 32px); box-shadow: var(--shadow-2); opacity: 0; pointer-events: none; transform: translate(-50%, 16px); transition: .25s; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* ---------- 电脑端：宽内容用满屏幕（项目栏收起后更宽，见 shell.css） ---------- */
