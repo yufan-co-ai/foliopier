@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.7 (2026-12-31)
+
+- Answers you give on the FolioPier page now reach questions asked in the ChatGPT desktop App. The App keeps its Codex process private, so earlier versions could not connect and refused the answer. FolioPier now saves it, and Codex picks it up at its next step, usually within a minute.
+- The question is marked as answered only when your answer appears in Codex's conversation log. Until then the page shows it on its way, and you can take it back. If Codex stops first, the page says the answer was not delivered.
+- **One step after updating:** tap **Allow** under **Waiting on you** on the home page to let Codex run the new FolioPier AI hook. Conversations that are already open may not have it. Start a new one if an answer isn't picked up.
+- Long notices wrap on phones instead of running to the edge of the screen.
+
 ## 0.6.6 (2026-12-30)
 
 - Share installers for several platforms with one link and access code. Open a published ZIP, DMG, PKG, EXE, MSI or APK, choose **Share**, then **Add another platform** to include other builds from the same project. Each link supports up to 8 files, up to 1 GB each.
