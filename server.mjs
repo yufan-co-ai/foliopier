@@ -32,7 +32,7 @@ import { shareReaderPage, packageReaderEntry, packageReaderPage } from './lib/sh
 import { findPdfBrowser } from './lib/share-pdf.mjs';
 import { externalFeedbackItems, resolveExternalFeedback } from './lib/share-feedback.mjs';
 import { CodexQuestions } from './lib/codex-questions.mjs';
-import { HandoverWatch, offerAnswer, withdrawAnswer, forgetAnswer, sweepAnswers } from './lib/codex-handover.mjs';
+import { HandoverWatch, answerKey, offerAnswer, withdrawAnswer, forgetAnswer, sweepAnswers } from './lib/codex-handover.mjs';
 import { spawn } from 'node:child_process';
 import { which } from './lib/sys.mjs';
 import fs from 'node:fs';
@@ -403,17 +403,20 @@ setInterval(() => { checkQueuedAnswers().catch(() => {}); }, 2000).unref();
 // only a trace of it there counts as delivered, and one that did not arrive comes back to the page with the reason.
 const handovers = new HandoverWatch(HOME);
 const handedOver = () => allPrompts().filter(p => p.nativeDelivery?.transport === 'hook' && p.nativeDelivery.state !== 'delivered');
-sweepAnswers(HOME, new Set(handedOver().map(p => `${p.session}.${p.id}`)));
-function closeHandover(p) { forgetAnswer(HOME, p.session, p.id); setNativeDelivery(p.id, null); }
+const answerOf = p => ({ session: p.session, id: p.id, clientId: p.nativeDelivery.clientId });
+sweepAnswers(HOME, new Set(handedOver().map(p => answerKey(answerOf(p)))));
+function closeHandover(p) { forgetAnswer(HOME, answerOf(p)); setNativeDelivery(p.id, null); }
 let checkingHandovers = null;
 const checkHandovers = () => checkingHandovers ||= settleHandovers().finally(() => { checkingHandovers = null; });
 async function settleHandovers() {
   for (const p of handedOver()) {
     const d = p.nativeDelivery, state = await handovers.look(p);
     if (p.nativeDelivery !== d) continue; // taken back or closed meanwhile
-    if (state === 'received') { forgetAnswer(HOME, p.session, p.id); finishNativeDelivery(p.id, d.candidate, d); }
+    if (state === 'received') { forgetAnswer(HOME, answerOf(p)); finishNativeDelivery(p.id, d.candidate, d); }
     else if (p.status !== 'pending') closeHandover(p);
     else if (state === 'native') { closeHandover(p); setPromptStatus(p.id, 'terminal'); }
+    // closed while the hook already had the answer: now it is certain that Codex did not get it, or a minute has passed
+    else if (d.closing && !['waiting', 'stalled', 'taken'].includes(state)) { closeHandover(p); setPromptStatus(p.id, d.closing); }
     else if (state === 'partial' || state === 'ended' || state === 'lost') {
       closeHandover(p);
       setNativeFailure(p.id, { partial: 'question_partial', ended: 'question_turn_ended', lost: 'question_handover_failed' }[state]);
@@ -1276,8 +1279,9 @@ async function handlePost(req, res) {
         if (!p?.native) return json(404, { error: 'no such prompt' });
         if (p.status !== 'pending') return json(409, { error: 'already handled', status: p.status });
         if (req.mydashWhere === 'lan') return json(403, { error: t('Answer this native Codex question on the hosting computer or a trusted Tailscale connection.') });
-        if (p.nativeDelivery?.transport !== 'hook') return json(409, { error: 'no answer is waiting', status: p.status });
-        if (!handoverWaiting(p) || !withdrawAnswer(HOME, p.session, id)) return json(423, { error: t('Codex already has this answer, so it can no longer be taken back.'), status: p.status, uncertain: true });
+        // only the answer the page shows: another tab may have taken that one back and sent a new one
+        if (p.nativeDelivery?.transport !== 'hook' || body.delivery !== p.nativeDelivery.clientId) return json(409, { error: 'that answer is not waiting', status: p.status, stale: true });
+        if (!handoverWaiting(p) || !withdrawAnswer(HOME, answerOf(p))) return json(423, { error: t('Codex already has this answer, so it can no longer be taken back.'), status: p.status, uncertain: true });
         setNativeDelivery(id, null); wakePrompt(id);
         return json(200, { ok: true, prompt: { id, status: p.status } });
       }
@@ -1377,6 +1381,7 @@ async function handlePost(req, res) {
             const receipt = await nativeQuestions.answer(p, checked.answer, {
               clientId: claim.clientId,
               authorize: () => promptsEnabled() && getPrompt(id)?.status === 'pending' && getPrompt(id)?.nativeDelivery?.clientId === claim.clientId,
+              onHandover: () => setNativeDelivery(id, { ...claim, unsent: true }), // a restart from here on gives the question back
             });
             if (receipt.source === 'native') {
               setNativeDelivery(id, null); setPromptStatus(id, 'terminal'); wakePrompt(id);
@@ -1387,7 +1392,7 @@ async function handlePost(req, res) {
               // The record first: after a crash in between, the check above finds no file and gives the question back
               const { text, turnId, log, offset } = receipt, at = Date.now();
               setNativeDelivery(id, { state: 'waiting', transport: 'hook', clientId: claim.clientId, at, candidate: checked.answer, turnId, log, offset });
-              try { offerAnswer(HOME, { id, session: p.session, callId: p.native.callId, turnId, clientId: claim.clientId, text, at }); }
+              try { offerAnswer(HOME, { id, session: p.session, callId: p.native.callId, turnId, log, offset, clientId: claim.clientId, text, at }); }
               catch { throw Object.assign(Error('question_handover_failed'), { reason: 'question_handover_failed' }); }
               wakePrompt(id);
               return json(202, { ok: true, state: 'waiting', message: handoverMessage(p), prompt: { id, status: p.status } });
@@ -1416,7 +1421,7 @@ async function handlePost(req, res) {
       if (action === 'cancel' && p.native?.tool === 'request_user_input_async' && ['moved_on', 'dismissed'].includes(body.reason)) {
         if (req.mydashWhere === 'lan') return json(403, { error: t('Answer this native Codex question on the hosting computer or a trusted Tailscale connection.') });
         // Closing the reminder takes an answer nobody has picked up yet with it
-        if (body.reason === 'dismissed' && handoverWaiting(p) && withdrawAnswer(HOME, p.session, id)) setNativeDelivery(id, null);
+        if (body.reason === 'dismissed' && handoverWaiting(p) && withdrawAnswer(HOME, answerOf(p))) setNativeDelivery(id, null);
         if (p.nativeDelivery) return json(423, { status: 'pending', uncertain: true, error: t('This answer is already being sent or is awaiting confirmation. Check Codex before trying again.') });
         dismissPrompt(id, body.reason);
         wakePrompt(id);
@@ -1427,17 +1432,23 @@ async function handlePost(req, res) {
       if (p.nativeDelivery?.state === 'dispatching' && p.nativeDelivery.owner === questionOwner
         || (p.cliFirst && p.nativeDelivery?.state === 'uncertain' && body.reason === 'terminal')
         || (p.nativeDelivery?.transport === 'queue' && body.reason === 'terminal'))
-        return json(200, { ok: true, prompt: p });
+        return json(200, { ok: true, prompt: { id, status: p.status } });
       // A plan review changes state only by the watcher's evidence, a newer version of the plan, or the user dismissing it here
       if (isPlanReview(p) && !(action === 'cancel' && body.reason === 'dismissed')) return json(409, { error: 'a plan review closes in the app', status: p.status });
+      const closing = action === 'release' ? 'released' : body.reason === 'terminal' ? 'terminal' : 'cancelled';
       // Answered in Codex, or the conversation is gone. Codex may have had our answer first: the log is read once more before closing
       if (p.nativeDelivery?.transport === 'hook') {
+        if (req.mydashWhere === 'lan') return json(403, { error: t('Answer this native Codex question on the hosting computer or a trusted Tailscale connection.') });
         for (const check of [checkHandovers, checkHandovers]) await check().catch(() => {}); // the first may already be past this one
-        if (p.status !== 'pending') return json(200, { ok: true, prompt: p });
-        if (p.nativeDelivery?.transport === 'hook') closeHandover(p);
+        if (p.status === 'pending' && p.nativeDelivery?.transport === 'hook') {
+          // Codex's hook has it, but the log does not show it yet: settleHandovers() closes the question once it does, or cannot
+          if (withdrawAnswer(HOME, answerOf(p))) setNativeDelivery(id, null);
+          else if (!p.nativeDelivery.closing) setNativeDelivery(id, { ...p.nativeDelivery, closing });
+        }
+        if (p.status !== 'pending' || p.nativeDelivery) return json(200, { ok: true, prompt: { id, status: p.status } });
       }
       if (action === 'cancel' && body.reason === 'dismissed') dismissPrompt(id); // the user closed it here
-      else setPromptStatus(id, action === 'release' ? 'released' : body.reason === 'terminal' ? 'terminal' : 'cancelled');
+      else setPromptStatus(id, closing);
       wakePrompt(id);
       return json(200, { ok: true, prompt: getPrompt(id) });
     }

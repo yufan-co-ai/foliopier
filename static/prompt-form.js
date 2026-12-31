@@ -65,6 +65,7 @@
         const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mydash': '1' }, body: JSON.stringify(body), signal: controller?.signal });
         const result = await r.json().catch(() => ({}));
         if (controller?.signal.aborted) return;
+        if (r.status === 409 && result.stale) { say(T('This was already handled elsewhere.')); return settle('reload', 900); }
         if (r.status === 409 && result.status !== 'pending') { say(result.status === 'cancelled' && result.error ? result.error : T('This was already handled elsewhere.')); return settle('handled', 900); }
         if (!r.ok) {
           if (data.native && result.error) showConnection(result.error, result.reason);
@@ -94,7 +95,7 @@
     for (const b of $$('.pr-acts [data-act]', root)) b.addEventListener('click', () => {
       const act = b.dataset.act; const base = `/api/prompts/${data.id}`;
       if (act === 'release') return go(`${base}/release`, {}, T('Handed back.'), 'released');
-      if (act === 'withdraw') return go(`${base}/withdraw`, {}, T('Taken back. You can answer again.'), 'reload');
+      if (act === 'withdraw') return go(`${base}/withdraw`, { delivery: data.delivery }, T('Taken back. You can answer again.'), 'reload');
       if (act === 'dismiss') return go(`${base}/cancel`, { reason: 'dismissed' }, T('Dismissed.'), 'handled');
       if (act === 'reconnect') { showConnection(T('Reconnecting to the original Codex session…')); return go(`${base}/reconnect`, {}, ''); }
       if (data.kind === 'question') {
