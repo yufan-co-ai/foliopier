@@ -43,7 +43,7 @@
     // 在「其他」里打字就自动选上「其他」
     for (const ot of $$('.pr-q .ap-other-text', root)) ot.addEventListener('input', () => { const box = ot.closest('.ap-opt')?.querySelector('input[value="__other__"]'); if (box && ot.value) box.checked = true; unmark(ot.closest('.pr-q')); });
     const showConnection = (message, reason) => {
-      const el = $('#pr-connection, [data-pr-connection]', root); if (el) { el.textContent = message; el.hidden = false; }
+      const el = $('#pr-connection, [data-pr-connection]', root); if (el) { el.textContent = message; el.hidden = false; } else if (message) say(message);
       const settings = $('[data-pr-web-first]', root); if (settings) settings.hidden = reason !== 'app_ipc_offline';
     };
     let reconnecting;
@@ -80,6 +80,8 @@
           for (const b of active) b.disabled = false;
           return;
         }
+        // 答案存好了、等 Codex 的下一步来取：还不算答完，换成「等着送达」的样子
+        if (result.state === 'waiting') { toast(result.message); return settle('queued', 700); }
         toast(okMsg); settle(done, 700);
       } catch {
         if (controller?.signal.aborted) return;
@@ -92,6 +94,7 @@
     for (const b of $$('.pr-acts [data-act]', root)) b.addEventListener('click', () => {
       const act = b.dataset.act; const base = `/api/prompts/${data.id}`;
       if (act === 'release') return go(`${base}/release`, {}, T('Handed back.'), 'released');
+      if (act === 'withdraw') return go(`${base}/withdraw`, {}, T('Taken back. You can answer again.'), 'reload');
       if (act === 'dismiss') return go(`${base}/cancel`, { reason: 'dismissed' }, T('Dismissed.'), 'handled');
       if (act === 'reconnect') { showConnection(T('Reconnecting to the original Codex session…')); return go(`${base}/reconnect`, {}, ''); }
       if (data.kind === 'question') {

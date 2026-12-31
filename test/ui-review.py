@@ -1667,7 +1667,7 @@ class ReviewUI(unittest.TestCase):
             card.click()
             self.page.locator('[data-setup-go]').click()
             self.page.wait_for_selector('[data-setup=codex-trust]', state='detached')
-            self.assertEqual((codex / 'config.toml').read_text().count('trusted_hash = "sha256:'), 4)
+            self.assertEqual((codex / 'config.toml').read_text().count('trusted_hash = "sha256:'), 5)
             self.shot('codex-allowed')
         finally:
             self.cli('integrate', 'codex', '--remove')

@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Claude Code / Codex 钩子用：记下 agent 现在忙不忙。UserPromptSubmit（用户发了消息，或后台任务把 agent 叫醒）记 busy，
 // Stop（答完一轮）记 idle，SessionEnd（会话关了）记 ended。用法：agent-state.mjs busy|idle|ended [claude|codex]
+// Codex 另有 step（PostToolUse，每次调用工具之后）：不记忙闲，只把用户在网页上答好的选择题交给正在等的那一轮（lib/codex-handover.mjs）；
+// 那一轮要结束时（Stop）也交。没有答案在等的时候，钩子命令自己就退了，不会启动到这里。
 // Claude Code 的 Stop 钩子会提醒补问，Codex 在每轮开始前收到选择题提醒。
 // 原生选择题通过 bin/agent-ask.mjs 送到 FolioPier AI。
 // mydash approvals wait 拿到审批答复后，等 agent 闲下来才退出，免得 agent 做到一半时把答复塞进去。
@@ -20,21 +22,36 @@ import { execFileSync } from 'node:child_process';
 import { parentAgent } from '../lib/session-process.mjs';
 import { agentIds, hookHost } from '../lib/agents.mjs';
 import { isConversationId, transcriptPath } from '../lib/antigravity-store.mjs';
+import { takeAnswer } from '../lib/codex-handover.mjs';
 import { t } from '../lib/i18n.mjs';
 
 // Registered ids only; anything else, or nothing, is Claude Code, as installed hooks have always meant
 const agent = agentIds().includes(process.argv[3]) ? process.argv[3] : 'claude';
 const AGY = agent === 'antigravity';
 if (AGY) process.on('uncaughtException', () => process.exit(0));
+const STEP = agent === 'codex' && process.argv[2] === 'step';
 const event = AGY ? ['start', 'busy', 'idle'].find(e => e === process.argv[2]) : ['idle', 'ended'].includes(process.argv[2]) ? process.argv[2] : 'busy';
 if (!event) process.exit(0);
 let state = event;
 if (agent === 'claude' && /^sdk/.test(process.env.CLAUDE_CODE_ENTRYPOINT || '')) process.exit(0);
 let input = {};
+// A tool's whole output can be in the input (megabytes). A pipe that does not block says EAGAIN until the next part is there
+function readStdin() {
+  const parts = [], buf = Buffer.alloc(256 * 1024), until = Date.now() + 3000;
+  for (;;) {
+    try { const n = fs.readSync(0, buf); if (!n) break; parts.push(Buffer.from(buf.subarray(0, n))); }
+    catch (e) {
+      if (e.code === 'EOF') break; // Windows, at the end of a pipe
+      if (e.code !== 'EAGAIN' || Date.now() > until) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+  return Buffer.concat(parts).toString('utf8');
+}
 // A hook always hands over one JSON object. Anything else piped in (nothing, broken JSON, null, an array) is not a hook call for
 // this agent's session and does nothing; only a run by hand at a terminal (no input) falls back to the session variable
 if (!process.stdin.isTTY) {
-  try { input = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { process.exit(0); }
+  try { input = JSON.parse(readStdin()); } catch { process.exit(0); }
   if (!input || typeof input !== 'object' || Array.isArray(input)) process.exit(0);
 }
 // Another tool ran this hook file (Grok Build loads Claude Code's hooks): its conversation is not this agent's
@@ -47,6 +64,11 @@ if (AGY) {
   if (event === 'busy' && input.invocationNum !== 0) process.exit(0); // once per turn: the number 0, nothing else
 }
 const HOME = path.resolve(process.env.MYDASH_HOME || path.join(os.homedir(), '.mydash'));
+if (STEP) {
+  const text = takeAnswer(HOME, input);
+  if (text) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } }));
+  process.exit(0);
+}
 const AGENTS = path.join(HOME, 'state', 'agents');
 let cfg = {}; let cfgBad = false; // cfgBad: a config that exists but cannot be read; Antigravity then makes no nudge (a missing one is just the defaults)
 try { cfg = JSON.parse(fs.readFileSync(path.join(HOME, 'config.json'), 'utf8')); } catch (e) { cfgBad = AGY && e?.code !== 'ENOENT'; }
@@ -130,6 +152,8 @@ const nativeQuestionWaiting = () => {
   } catch { return false; }
 };
 let block = null;
+// The answer the user gave on the page goes first: the turn must not end without it
+if (agent === 'codex' && state === 'idle' && (input.hook_event_name || 'Stop') === 'Stop' && (block = takeAnswer(HOME, input))) state = 'busy';
 if (state === 'idle' && (input.hook_event_name || 'Stop') === 'Stop' && !input.stop_hook_active && nativeQuestionWaiting()) {
   // Codex displays the continuation reason in the conversation.
   block = t('Waiting for your answer to the open question.');

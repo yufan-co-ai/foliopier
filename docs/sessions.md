@@ -74,9 +74,17 @@ Settings → **Conversation images** shows the local storage size and cleanup ac
 
 ## Answering Codex desktop questions from the web
 
-Keep **Ask in Codex and here at the same time** in **Settings → Codex choice questions**. With an active desktop connection, FolioPier AI submits directly to the original question and confirms when Codex records the reply. If the connection is unavailable, open the original question in Codex and answer it there. **Reconnect Codex** can check the connection before you submit again.
+Keep **Ask in Codex and here at the same time** in **Settings → Codex choice questions**. With an active desktop connection, FolioPier AI submits directly to the original question and confirms when Codex records the reply. If there is no connection, FolioPier AI saves your answer and Codex picks it up at its next step.
 
-On macOS, if Codex is using a private desktop process that FolioPier cannot reach, wait for running tasks to finish and quit Codex. On the Mac hosting FolioPier, run `foliopier codex-live` to reopen Codex with a private connection for web answers. Use this launcher whenever you want to enable that connection after quitting Codex. Open Codex as usual to use its standard connection. FolioPier checks that the question belongs to the active turn and waits for the original turn to record the answer.
+The current ChatGPT App on macOS keeps its Codex process to itself, so this second way is the usual one:
+
+- **Allow the hook once.** After installing or updating, tap **Allow** under **Waiting on you** on the home page. Conversations that were already open may not have the hook. If Codex does not pick an answer up, the page says so; answer that question in Codex.
+- **The page shows the answer on its way.** While Codex waits for you it checks back regularly, so this usually takes less than a minute. The question closes as answered only when the answer appears in Codex's own conversation log.
+- **You can take it back.** **Take this answer back** works until Codex has picked the answer up. If you answer in Codex first, that answer counts and the saved one is discarded.
+- **The question card in the App may stay open** after Codex has your web answer. You don't need to answer it again.
+- **If Codex stops first,** the answer is not delivered and the page says so. Continue in the original conversation.
+
+To have answers submitted to the original question directly, wait for running tasks to finish and quit Codex. On the Mac hosting FolioPier, run `foliopier codex-live` to reopen Codex with a private connection for web answers. Use this launcher whenever you want to enable that connection after quitting Codex. Open Codex as usual to use its standard connection. FolioPier checks that the question belongs to the active turn and waits for the original turn to record the answer.
 
 Pending questions appear under **Waiting on you**. By default, FolioPier sends a phone reminder only if the question is still unanswered after 30 seconds. You can change that delay in **Settings → When nobody answers, remind me on my phone**.
 

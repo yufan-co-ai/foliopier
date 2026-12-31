@@ -1114,8 +1114,8 @@ check "Codex：装钩子时提醒要在 Codex 里信任" "rm -f '$XH/hooks.json'
 check "doctor：Codex 里还没信任，会报出来" "test \"\$(hookchk hooks-codex)\" = bad"
 check "首页「等你处理」里出现「允许」Codex 钩子的按钮" "curl -s '$B/' | has 'data-setup=\"codex-trust\"'"
 check "随便写的 trusted_hash 不算信任（Codex 比的是指纹）" "XHJ=\$(node -p 'require(\"path\").join(process.argv[1],\"hooks.json\")' '$XH'); printf '[hooks.state.\"%s:stop:0:0\"]\ntrusted_hash = \"x\"\n' \"\$XHJ\" > '$XH/config.toml'; test \"\$(hookchk hooks-codex)\" = bad"
-check "点「允许」：给 mydash 的四条钩子记上 Codex 的指纹，原来那一节原地改" "POSTJ -H 'X-Mydash: 1' -d '{\"action\":\"codex-trust\"}' '$B/api/setup' >/dev/null && test \"\$(grep -c '^trusted_hash = \"sha256:' '$XH/config.toml')\" = 4 && test \"\$(grep -c '^\[hooks.state' '$XH/config.toml')\" = 4"
-check "doctor：四条都信任了就是好的" "test \"\$(hookchk hooks-codex)\" = ok"
+check "点「允许」：给 mydash 的五条钩子记上 Codex 的指纹，原来那一节原地改" "POSTJ -H 'X-Mydash: 1' -d '{\"action\":\"codex-trust\"}' '$B/api/setup' >/dev/null && test \"\$(grep -c '^trusted_hash = \"sha256:' '$XH/config.toml')\" = 5 && test \"\$(grep -c '^\[hooks.state' '$XH/config.toml')\" = 5"
+check "doctor：五条都信任了就是好的" "test \"\$(hookchk hooks-codex)\" = ok"
 check "允许之后首页不再显示那个按钮" "! curl -s '$B/' | has 'data-setup=\"codex-trust\"'"
 check "Codex 钩子指纹的算法没变（和 Codex 自己记的对过）" "node -e 'import(process.argv[1]).then(m=>process.exit(m.codexHookHash(\"PermissionRequest\",\".*\",{type:\"command\",command:\"\\\"/usr/bin/node\\\" \\\"/x/bin/agent-ask.mjs\\\" codex\",timeout:86400,statusMessage:\"Waiting\"})===\"sha256:\"+require(\"crypto\").createHash(\"sha256\").update(JSON.stringify({event_name:\"permission_request\",hooks:[{async:false,command:\"\\\"/usr/bin/node\\\" \\\"/x/bin/agent-ask.mjs\\\" codex\",statusMessage:\"Waiting\",timeout:86400,type:\"command\"}],matcher:\".*\"})).digest(\"hex\")?0:1))' '$ROOT/lib/integrate.mjs'"
 # 钩子被改过（比如以前写的 node 路径不一样）、用户信任过：更新时换成新内容，信任一起换成新指纹，不用再点「允许」

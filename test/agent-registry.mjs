@@ -267,8 +267,8 @@ test('doctor and install-time lists use the registry and keep their per-agent ch
     console.log(JSON.stringify({ h, onboarding: onboardingStatus().agents.map(a => [a.id, a.name, a.present, a.integrated]) }));`);
   assert.equal(out.h.claude.untrusted, null);
   assert.deepEqual(out.h.claude.problems, []);
-  assert.equal(out.h.codex.untrusted, 4, 'fresh Codex hooks are not trusted yet');
-  assert.match(out.h.codex.problems[0], /4 FolioPier AI hooks are not trusted in Codex yet/);
+  assert.equal(out.h.codex.untrusted, 5, 'fresh Codex hooks are not trusted yet');
+  assert.match(out.h.codex.problems[0], /5 FolioPier AI hooks are not trusted in Codex yet/);
   assert.match(out.h.codex.fix, /type \/hooks/);
   // Antigravity counts as installed only when its data folder exists (the sandbox has none)
   assert.deepEqual(out.onboarding, [['claude', 'Claude Code', true, true], ['codex', 'Codex', true, true], ['antigravity', 'Antigravity', false, false], ['workbuddy', 'WorkBuddy', false, false], ['opencode', 'OpenCode', false, false], ['deepseek', 'DeepSeek Harness', false, false], ['openclaw', 'OpenClaw', false, false], ['grok', 'Grok Build', false, false]]);

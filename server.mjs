@@ -32,6 +32,7 @@ import { shareReaderPage, packageReaderEntry, packageReaderPage } from './lib/sh
 import { findPdfBrowser } from './lib/share-pdf.mjs';
 import { externalFeedbackItems, resolveExternalFeedback } from './lib/share-feedback.mjs';
 import { CodexQuestions } from './lib/codex-questions.mjs';
+import { HandoverWatch, offerAnswer, withdrawAnswer, forgetAnswer, sweepAnswers } from './lib/codex-handover.mjs';
 import { spawn } from 'node:child_process';
 import { which } from './lib/sys.mjs';
 import fs from 'node:fs';
@@ -57,7 +58,7 @@ import { versionTodos, todoProgress, checksAllowed } from './lib/todo.mjs';
 import { approvalStatus, syncOpen } from './lib/waiting.mjs';
 import { runChecks } from './lib/todocheck.mjs';
 import { sourceOf, onThisComputer, reveal } from './lib/reveal.mjs';
-import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, uncertainMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords, missingMessage, nativeUnavailable, setNativeAvailability, dismissPrompt, isPlanReview, nativeSuspended, setNativeSuspended, suspendedMessage } from './lib/prompts.mjs';
+import { createPrompt, getPrompt, allPrompts, pendingPrompts, promptVisible, cliPromptDelay, cliPromptDue, markCliPromptReady, revealCliPrompt, claimCliPromptPush, answerPrompt, validatePromptAnswer, nativeFailureReason, nativeFailureMessage, setNativeFailure, setNativeDelivery, setPromptStatus, touchPrompt, reapPrompts, promptTitle, promptsEnabled, mirroredNative, notDeliveredMessage, uncertainMessage, unreachableMessage, inFlightMessage, changedMessage, finishNativeDelivery, settleNativeRecords, missingMessage, nativeUnavailable, setNativeAvailability, dismissPrompt, isPlanReview, nativeSuspended, setNativeSuspended, suspendedMessage, handoverWaiting, handoverMessage } from './lib/prompts.mjs';
 import { planEvidence } from './lib/antigravity-plans.mjs';
 import { startNativeWatches, nativeDeliver } from './lib/agent-adapters/native.mjs';
 import { nativeSettings, nativeSettingIds } from './lib/agent-adapters/native-settings.mjs';
@@ -292,7 +293,7 @@ async function closeRejectedCodexQuestion(p) {
   return true;
 }
 function pushPrompt(p) {
-  if (!maySendInstantly('question', p.project) || nativeUnavailable(p) || nativeSuspended(p)) return;
+  if (!maySendInstantly('question', p.project) || nativeUnavailable(p) || nativeSuspended(p) || p.nativeDelivery?.transport === 'hook') return; // the last: answered, on its way
   const who = agentInfo(p.tool)?.name || BRAND_NAME;
   // An agent whose own window asks (native caps): a provider's error text can echo the question or the command, so only channel
   // names and status codes are logged
@@ -398,6 +399,31 @@ async function checkQueuedAnswers() {
   } finally { checkingQueuedAnswers = false; }
 }
 setInterval(() => { checkQueuedAnswers().catch(() => {}); }, 2000).unref();
+// Answers that wait for the hook in the asking turn (lib/codex-handover.mjs). The conversation log says what became of each:
+// only a trace of it there counts as delivered, and one that did not arrive comes back to the page with the reason.
+const handovers = new HandoverWatch(HOME);
+const handedOver = () => allPrompts().filter(p => p.nativeDelivery?.transport === 'hook' && p.nativeDelivery.state !== 'delivered');
+sweepAnswers(HOME, new Set(handedOver().map(p => `${p.session}.${p.id}`)));
+function closeHandover(p) { forgetAnswer(HOME, p.session, p.id); setNativeDelivery(p.id, null); }
+let checkingHandovers = null;
+const checkHandovers = () => checkingHandovers ||= settleHandovers().finally(() => { checkingHandovers = null; });
+async function settleHandovers() {
+  for (const p of handedOver()) {
+    const d = p.nativeDelivery, state = await handovers.look(p);
+    if (p.nativeDelivery !== d) continue; // taken back or closed meanwhile
+    if (state === 'received') { forgetAnswer(HOME, p.session, p.id); finishNativeDelivery(p.id, d.candidate, d); }
+    else if (p.status !== 'pending') closeHandover(p);
+    else if (state === 'native') { closeHandover(p); setPromptStatus(p.id, 'terminal'); }
+    else if (state === 'partial' || state === 'ended' || state === 'lost') {
+      closeHandover(p);
+      setNativeFailure(p.id, { partial: 'question_partial', ended: 'question_turn_ended', lost: 'question_handover_failed' }[state]);
+    } else if (state === 'stalled' && !d.stalled) setNativeDelivery(p.id, { ...d, stalled: true });
+    else if (state === 'uncertain' && d.state !== 'uncertain') setNativeDelivery(p.id, { ...d, state: 'uncertain' });
+    else continue;
+    wakePrompt(p.id);
+  }
+}
+setInterval(() => { checkHandovers().catch(e => console.error(new Date().toISOString(), `answer hand-over check failed: ${String(e.code || e.name).slice(0, 40)}`)); }, 2000).unref();
 // 等答案的进程每 25 秒来问一次；45 秒没来（终端那边答了、按了 Esc，进程被结束），就算取消了
 setInterval(() => { for (const p of reapPrompts()) wakePrompt(p.id); }, 10_000).unref();
 // Questions and approvals an agent asks in its own window, mirrored here (lib/agent-adapters/native.mjs). The copies are kept alive by the
@@ -1238,12 +1264,23 @@ async function handlePost(req, res) {
     return json(200, { ok: true, id: p.id, url: `${requestOrigin(req)}/prompts/${p.id}` });
   }
   {
-    const m = url.pathname.match(/^\/api\/prompts\/(p[0-9a-f]{10})\/(answer|reconnect|release|cancel)$/);
+    const m = url.pathname.match(/^\/api\/prompts\/(p[0-9a-f]{10})\/(answer|reconnect|release|cancel|withdraw)$/);
     if (m) {
       const [, id, action] = m;
       const pending = getPrompt(id);
       if (action !== 'cancel' && pending && !promptVisible(pending))
         return json(404, { error: 'no such prompt' });
+      // Take back an answer Codex has not picked up yet
+      if (action === 'withdraw') {
+        const p = pending;
+        if (!p?.native) return json(404, { error: 'no such prompt' });
+        if (p.status !== 'pending') return json(409, { error: 'already handled', status: p.status });
+        if (req.mydashWhere === 'lan') return json(403, { error: t('Answer this native Codex question on the hosting computer or a trusted Tailscale connection.') });
+        if (p.nativeDelivery?.transport !== 'hook') return json(409, { error: 'no answer is waiting', status: p.status });
+        if (!handoverWaiting(p) || !withdrawAnswer(HOME, p.session, id)) return json(423, { error: t('Codex already has this answer, so it can no longer be taken back.'), status: p.status, uncertain: true });
+        setNativeDelivery(id, null); wakePrompt(id);
+        return json(200, { ok: true, prompt: { id, status: p.status } });
+      }
       if (action === 'reconnect') {
         const p = getPrompt(id);
         if (!p?.native || mirroredNative(p)) return json(404, { error: 'no native question' });
@@ -1346,6 +1383,15 @@ async function handlePost(req, res) {
               return json(409, { error: 'already handled in Codex', status: 'terminal' });
             }
             setNativeFailure(id, null);
+            if (receipt.source === 'hook') {
+              // The record first: after a crash in between, the check above finds no file and gives the question back
+              const { text, turnId, log, offset } = receipt, at = Date.now();
+              setNativeDelivery(id, { state: 'waiting', transport: 'hook', clientId: claim.clientId, at, candidate: checked.answer, turnId, log, offset });
+              try { offerAnswer(HOME, { id, session: p.session, callId: p.native.callId, turnId, clientId: claim.clientId, text, at }); }
+              catch { throw Object.assign(Error('question_handover_failed'), { reason: 'question_handover_failed' }); }
+              wakePrompt(id);
+              return json(202, { ok: true, state: 'waiting', message: handoverMessage(p), prompt: { id, status: p.status } });
+            }
             setNativeDelivery(id, { ...claim, state: 'delivered' });
           } catch (e) {
             setNativeDelivery(id, e.uncertain ? { ...claim, state: 'uncertain' } : null);
@@ -1369,6 +1415,8 @@ async function handlePost(req, res) {
       // An old App reminder is local only. Never discard a send that could still be delivered.
       if (action === 'cancel' && p.native?.tool === 'request_user_input_async' && ['moved_on', 'dismissed'].includes(body.reason)) {
         if (req.mydashWhere === 'lan') return json(403, { error: t('Answer this native Codex question on the hosting computer or a trusted Tailscale connection.') });
+        // Closing the reminder takes an answer nobody has picked up yet with it
+        if (body.reason === 'dismissed' && handoverWaiting(p) && withdrawAnswer(HOME, p.session, id)) setNativeDelivery(id, null);
         if (p.nativeDelivery) return json(423, { status: 'pending', uncertain: true, error: t('This answer is already being sent or is awaiting confirmation. Check Codex before trying again.') });
         dismissPrompt(id, body.reason);
         wakePrompt(id);
@@ -1382,6 +1430,12 @@ async function handlePost(req, res) {
         return json(200, { ok: true, prompt: p });
       // A plan review changes state only by the watcher's evidence, a newer version of the plan, or the user dismissing it here
       if (isPlanReview(p) && !(action === 'cancel' && body.reason === 'dismissed')) return json(409, { error: 'a plan review closes in the app', status: p.status });
+      // Answered in Codex, or the conversation is gone. Codex may have had our answer first: the log is read once more before closing
+      if (p.nativeDelivery?.transport === 'hook') {
+        for (const check of [checkHandovers, checkHandovers]) await check().catch(() => {}); // the first may already be past this one
+        if (p.status !== 'pending') return json(200, { ok: true, prompt: p });
+        if (p.nativeDelivery?.transport === 'hook') closeHandover(p);
+      }
       if (action === 'cancel' && body.reason === 'dismissed') dismissPrompt(id); // the user closed it here
       else setPromptStatus(id, action === 'release' ? 'released' : body.reason === 'terminal' ? 'terminal' : 'cancelled');
       wakePrompt(id);
@@ -1953,7 +2007,7 @@ async function handle(req, res) {
     if (m) {
       const p = getPrompt(m[1]);
       if (!promptVisible(p)) return send(res, 404, JSON.stringify({ error: 'no such prompt' }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
-      return send(res, 200, JSON.stringify({ status: p.status, inFlight: p.nativeDelivery?.state === 'dispatching' }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
+      return send(res, 200, JSON.stringify({ status: p.status, inFlight: p.nativeDelivery?.state === 'dispatching' || handoverWaiting(p) }), 'application/json; charset=utf-8', { 'Cache-Control': 'no-store' });
     }
   }
   // 等答案：最多挂 25 秒，期间答了 / 回终端答 / 取消了就马上返回
