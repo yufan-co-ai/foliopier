@@ -299,7 +299,7 @@ function pushPrompt(p) {
   // names and status codes are logged
   const bounded = agentCaps(p.tool).questions === 'native' || agentCaps(p.tool).permissions === 'native';
   const brief = r => (r.results || []).filter(x => !x.ok).map(x => `${/^[a-z]{2,12}$/.test(x.type) ? x.type : 'channel'}:${Number.isInteger(x.status) ? x.status : 'failed'}`).join(' ');
-  sendPush({ title: t('{tool} is waiting for you · {project}', { tool: who, project: projectNames()[p.project]?.name || p.project }), body: promptTitle(p).slice(0, 200), path: `/prompts/${p.id}` })
+  sendPush({ title: t('{tool} is waiting for you · {project}', { tool: who, project: projectNames()[p.project]?.name || p.project }), body: promptTitle(p).slice(0, 200), path: `/prompts/${p.id}`, kind: p.kind === 'plan' ? 'approval' : p.kind, agent: p.tool })
     .then(r => { if (!r.ok && r.error !== 'not configured') console.error(new Date().toISOString(), bounded ? `prompt push failed: ${p.id} ${brief(r)}` : `prompt push failed: ${r.error}`); });
 }
 // 30 秒（config.prompts.pushDelay）还没人答，推送到手机。每份至多一个计时器：再排一次（比如暂停后又能答了）先清掉旧的；
@@ -505,14 +505,14 @@ async function updateTick() {
   const last = readUpdate().last;
   if (last?.auto && !last.pushed) {
     writeUpdate(x => ({ ...x, last: { ...x.last, pushed: true } }));
-    await sendPush({ title: last.ok ? t('FolioPier AI updated to {v}', { v: last.to }) : t('FolioPier AI could not update to {v}', { v: last.to }), body: (last.ok ? last.human?.[0] || '' : last.error || '').slice(0, 300), path }).catch(() => {});
+    await sendPush({ title: last.ok ? t('FolioPier AI updated to {v}', { v: last.to }) : t('FolioPier AI could not update to {v}', { v: last.to }), body: (last.ok ? last.human?.[0] || '' : last.error || '').slice(0, 300), path, kind: 'update' }).catch(() => {});
   }
   const s = await checkForUpdate();
   if (s.mode === 'off' || !s.available || s.running) return;
   const v = s.latest.version;
   if (readUpdate().notified !== v) {
     writeUpdate(x => ({ ...x, notified: v }));
-    await sendPush({ title: t('FolioPier AI {v} is available', { v }), body: s.mode === 'auto' ? t('It installs itself tonight.') : t('Open Settings in FolioPier AI to update.'), path }).catch(() => {});
+    await sendPush({ title: t('FolioPier AI {v} is available', { v }), body: s.mode === 'auto' ? t('It installs itself tonight.') : t('Open Settings in FolioPier AI to update.'), path, kind: 'update' }).catch(() => {});
   }
   if (s.mode !== 'auto' || !s.canUpdate || readUpdate().autoTried === v) return;
   const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: c.timezone || undefined, hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
@@ -888,11 +888,11 @@ async function handlePost(req, res) {
       if (result.created) {
         broadcast('response', { id: `${project}/${slug}` });
         if (!isMuted(project)) {
-          const title = readMeta(project, slug)?.versions.find(version => version.v === v)?.title || slug;
+          const version = readMeta(project, slug)?.versions.find(version => version.v === v), title = version?.title || slug;
           sendPush({
             title: t('Comment review · {title} v{v}', { title, v }),
             body: t('{n} comment to review|{n} comments to review', { n: result.created }),
-            path: commentReviewPath(project, slug, v),
+            path: commentReviewPath(project, slug, v), kind: 'comment', agent: version?.agent,
           }).catch(() => {});
         }
       }

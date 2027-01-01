@@ -1,6 +1,6 @@
 """Rebuild native identity icons and synthetic README screenshots.
 Requires test/requirements-ui.txt and Chromium. Uses isolated data; never changes an installation.
-Run: python tools/brand-assets.py [--no-icons]   (--no-icons: README screenshots only)
+Run: python tools/brand-assets.py [--no-icons | --agents]   (--no-icons: README screenshots only; --agents: the agent pictures only)
 """
 import base64
 import json
@@ -44,6 +44,25 @@ def png_icons(page):
     (ROOT / 'static' / 'favicon.ico').write_bytes(header + b''.join(entries) + b''.join(data for _, data in payloads))
     for lang in ['en', 'zh']:
         shutil.copy2(ROOT / 'static' / 'icon-512.png', ROOT / 'welcome' / lang / 'logo.png')
+
+# The picture of each agent in phone notifications (static/agents/<id>.png): its icon in white on its own colour, a full square because
+# phones cut the corners. The one multi-colour icon goes on white.
+AGENT_ICONS = """
+import { AGENTS } from './lib/agents.mjs';
+import { ICON } from './lib/views.mjs';
+import { spriteHtml } from './lib/icons.mjs';
+console.log(JSON.stringify({ sprite: spriteHtml(), icons: Object.fromEntries(Object.entries(AGENTS).map(([id, a]) => [id, ICON[a.icon]])) }));
+"""
+
+def agent_icons(page):
+    out = ROOT / 'static' / 'agents';out.mkdir(exist_ok=True)
+    data = json.loads(subprocess.run(['node', '--input-type=module', '-e', AGENT_ICONS], cwd=ROOT, capture_output=True, text=True, check=True).stdout)
+    css = ''.join((ROOT / 'static' / f).read_text() for f in ['ds.css', 'app.css'])
+    page.set_viewport_size({'width': 256, 'height': 256})
+    for agent, icon in data['icons'].items():
+        ground = '#fff' if 'i-antigravity' in icon else f'var(--fp-tool-{agent})'
+        page.set_content(f'<style>{css} html,body{{margin:0;padding:0;background:none}} .tile{{width:256px;height:256px;display:grid;place-items:center;background:{ground};color:#fff}} .tile .ic{{width:156px;height:156px;stroke-width:1.9px}}</style>{data["sprite"]}<div class="tile">{icon}</div>')
+        page.screenshot(path=str(out / f'{agent}.png'))
 
 def ports():
     while True:
@@ -148,7 +167,8 @@ if __name__=='__main__':
     OUT.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as pw:
         browser=pw.chromium.launch()
-        if '--no-icons' not in sys.argv:page=browser.new_page();png_icons(page);page.close()
+        if '--agents' in sys.argv:agent_icons(browser.new_page());browser.close();sys.exit()
+        if '--no-icons' not in sys.argv:page=browser.new_page();png_icons(page);agent_icons(page);page.close()
         for language in ['en','zh']:capture(language,browser)
         browser.close()
     print(('Generated' if '--no-icons' in sys.argv else 'Generated icons and') + ' synthetic English/Chinese README screenshots.')
