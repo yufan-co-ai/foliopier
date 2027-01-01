@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.8 (2027-01-01)
+
+- ntfy notifications now start with a symbol for what they are about: 📊 a report, 📐 a plan, ✍️ an approval, 📌 a to-do, ❓ a question, 🔐 a permission request, 💬 a reply. Until now every notification had the same 📝.
+- ntfy notifications now show which agent sent them. On Android and on the ntfy website, the agent's icon is the icon of the notification.
+- The ntfy app for iPhone cannot change that icon, but it can show a picture on the right. To see the agent's icon there, open Settings › Notifications, edit your ntfy channel and set "Picture on the right (iPhone)" to "Agent icon". It is off until you turn it on. If you run your own ntfy server, it has to allow attachments; if it does not, the notification arrives without the picture.
+
 ## 0.6.7 (2027-01-01)
 
 - Answers you give on the FolioPier page now reach questions asked in the ChatGPT desktop App. The App keeps its Codex process private, so earlier versions could not connect and refused the answer. FolioPier now saves it, and Codex picks it up at its next step, usually within a minute.
