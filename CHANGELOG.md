@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.7 (2026-12-31)
+## 0.6.7 (2027-01-01)
 
 - Answers you give on the FolioPier page now reach questions asked in the ChatGPT desktop App. The App keeps its Codex process private, so earlier versions could not connect and refused the answer. FolioPier now saves it, and Codex picks it up at its next step, usually within a minute.
 - The question is marked as answered only when your answer appears in Codex's conversation log. Until then the page shows it on its way, and you can take it back. If Codex stops first, the page says the answer was not delivered.
